@@ -1,7 +1,7 @@
 # Casa Samadhi · Café & Spa
 
 Web de Casa Samadhi (Calle 47 N° 679, La Plata): head spa, masajes, manicuría, pedicuría, cafetería y eventos.
-Mismo diseño que la tienda [Samadhi Style](https://github.com/dianaponce-ai/samadhi-store), con un botón para ir de una a la otra.
+Mismo diseño que la tienda [Samadhi Style](https://github.com/dianaponce-ai/samadhi-store).
 
 ## Qué hace
 - **Turnos online con seña**: la clienta elige servicio, día y horario libre, paga la seña con Mercado Pago y recibe la confirmación por email. Puede cancelar desde el link del email hasta 24 h antes.
@@ -81,4 +81,3 @@ Necesita Node 22 con disco (Railway, Render, un VPS…): sin `DATABASE_URL` guar
 - Razón social y CUIT en los términos: Panel → Textos de la web.
 - Alias o CBU para las transferencias: Panel → Configuración → Medios de pago (sin eso, la web solo ofrece Mercado Pago).
 - Cargar las asesoras con sus servicios y comisiones: Panel → Asesoras.
-- La dirección de la tienda para el botón "Tienda": Panel → Configuración.

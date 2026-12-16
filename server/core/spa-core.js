@@ -119,7 +119,7 @@ const MIGRATIONS = {
   'profesionales-2026-11': (st) => addDefaultPros(st, new Date().toISOString()),
   'webmaster-2026-11': (st) => addWebmaster(st, new Date().toISOString()),
   'comision-asesoras-2026-11': (st) => {
-    // Trinidad y Belén cobran el 40% de comisión (si todavía no tenían una cargada).
+    // Las asesoras de la casa cobran el 40% de comisión (si todavía no tenían una cargada).
     for (const p of PROS) {
       const u = st.staff.find((x) => x.role === 'pro' && x.name.trim().toLowerCase() === p.name.toLowerCase());
       if (u && !(Number(u.pay?.percent) > 0)) u.pay = { type: 'comision', base: 0, ...(u.pay || {}), percent: p.percent };
@@ -168,7 +168,7 @@ function addWebmaster(st, at) {
   st.ids.staff = Math.max(st.ids.staff || 0, ...st.staff.map((u) => u.id || 0));
   st.staff.push({ id: ++st.ids.staff, email: WEBMASTER.email, name: WEBMASTER.name, role: 'webmaster', password_hash: null, created_at: at });
 }
-/** Suma a las asesoras de la casa (Trinidad y Belén) con los servicios de su sección, si todavía no están. */
+/** Suma a las asesoras de la casa (Trinidad) con los servicios de su sección, si todavía no están. */
 function addDefaultPros(st, at) {
   st.ids.staff = Math.max(st.ids.staff || 0, ...st.staff.map((u) => u.id || 0));
   for (const p of PROS) {

@@ -61,7 +61,6 @@ export const SERVICES = [
 // Asesoras que atienden los turnos: 40% de comisión. El acceso al panel se carga en Panel → Asesoras de belleza.
 export const PROS = [
   { name: 'Trinidad', specialty: 'Head spa y masajes', categories: ['rituales'], percent: 40 },
-  { name: 'Belén', specialty: 'Manicuría y pedicuría', categories: ['manicuria'], percent: 40 },
 ];
 
 // Web master (Nifty Agency): entra al panel con todos los permisos. Se crea sin contraseña:

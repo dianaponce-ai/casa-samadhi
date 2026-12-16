@@ -20,6 +20,10 @@ if (!real) {
 } else {
   cpSync(path.join(ROOT, 'public'), OUT, { recursive: true });
   cpSync(path.join(ROOT, 'admin'), path.join(OUT, 'admin'), { recursive: true });
+  // Cada publicación pide el panel nuevo (así el navegador no se queda con una versión vieja guardada).
+  const v = (process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now())).slice(0, 12);
+  const adminIndex = path.join(OUT, 'admin/index.html');
+  writeFileSync(adminIndex, readFileSync(adminIndex, 'utf8').replace('/admin/admin.css"', `/admin/admin.css?v=${v}"`).replace('/admin/admin.js"', `/admin/admin.js?v=${v}"`));
   const html = readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   writeFileSync(path.join(OUT, 'turnos.html'), turnosPage(html));
   writeFileSync(path.join(OUT, 'gracias-turno.html'), thanksPage(html, 'turno'));
