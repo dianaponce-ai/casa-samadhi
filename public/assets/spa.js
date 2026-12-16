@@ -21,9 +21,27 @@ const SOLO = !!THANKS || /\/turnos(\.html)?\/?$/.test(location.pathname) || /^#t
   } catch {}
 })();
 const origen = () => { let o = null; try { o = JSON.parse(localStorage.getItem('cs-origen') || 'null'); } catch {} if (o && Date.now() - o.at > 30 * 864e5) o = null; return { canal: o?.canal || 'Otro', fuente: o?.fuente || '', campania: o?.campania || '', pagina: SOLO ? 'turnero' : 'web' }; };
+// Google Analytics 4 y Tag Manager: los IDs se cargan en el panel (Configuración) y llegan con /api/site.
+window.dataLayer = window.dataLayer || [];
+function gtag() { window.dataLayer.push(arguments); }
+let GA4 = '', GTM = '';
+function loadTracking(T = {}) {
+  const add = (src) => { const s = document.createElement('script'); s.async = true; s.src = src; document.head.appendChild(s); };
+  if (T.gtm && /^GTM-[A-Z0-9]+$/.test(T.gtm) && !GTM) { GTM = T.gtm; window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' }); add('https://www.googletagmanager.com/gtm.js?id=' + GTM); }
+  if (T.ga4 && /^G-[A-Z0-9]+$/.test(T.ga4) && !GA4) { GA4 = T.ga4; add('https://www.googletagmanager.com/gtag/js?id=' + GA4); gtag('js', new Date()); gtag('config', GA4); }
+}
+// Los mismos eventos que el Meta Pixel, con nombres de Google (GA4) y en el dataLayer (Tag Manager).
+const GA_EVENTS = { ViewContent: 'view_item', Purchase: 'purchase', InitiateCheckout: 'begin_checkout', Schedule: 'turno_reservado', Contact: 'contacto_whatsapp', ComprobanteEnviado: 'comprobante_enviado' };
+const gev = (ev, data = {}) => {
+  try {
+    const name = GA_EVENTS[ev] || ev;
+    if (GA4) gtag('event', name, data);
+    if (GTM) window.dataLayer.push({ event: name, ...data });
+  } catch {}
+};
 // Meta Pixel: eventos estándar (si el pixel está cargado).
-const px = (ev, data) => { try { window.fbq?.('track', ev, data); } catch {} };
-const pxc = (ev, data) => { try { window.fbq?.('trackCustom', ev, data); } catch {} };
+const px = (ev, data) => { try { window.fbq?.('track', ev, data); } catch {} gev(ev, data); };
+const pxc = (ev, data) => { try { window.fbq?.('trackCustom', ev, data); } catch {} gev(ev, data); };
 // Una sola vez por gift card en este navegador (para no contar dos veces si vuelven a abrir el link).
 const pxOnce = (key, ev, data) => { try { const k = 'px:' + key; if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch {} px(ev, data); };
 const MEDIA = window.__CASA_MEDIA || ((u) => (/^https?:\/\//.test(u) ? u : '/' + String(u || '').replace(/^\//, '')));
@@ -1027,6 +1045,7 @@ async function start() {
   bind();
   try { SITE = await api('/api/site'); }
   catch { $('#ritualList').innerHTML = '<p class="it">No pudimos cargar los servicios. Recargá la página.</p>'; return; }
+  loadTracking(SITE.tracking);
   renderHero(); bindHero(); renderSections(); onScroll();
   try { ACC = await api('/api/account/me'); } catch { ACC = null; }
   if (SOLO) startSolo();

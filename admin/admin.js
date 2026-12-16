@@ -927,6 +927,10 @@ async function viewSettings() {
         <p class="small">${NF.enabled ? `Enviados: <b>${NF.sent}</b> turnos${NF.last_ok ? ` · último envío ${at(NF.last_ok)}` : ''}${NF.pending ? ` · <b>${NF.pending}</b> por enviar (se mandan cada minuto)` : ' · todo al día'}` : 'Apagada.'}</p>
         ${NF.last_error ? `<p class="err">Último error: ${esc(NF.last_error)}</p>` : ''}<p class="err" id="nfErr"></p>
         <div class="actions"><button class="btn" id="nfTest">Probar conexión</button><button class="btn primary" id="nfSave">Guardar integración</button></div></div>` : ''}
+      <div class="card form" id="trCard"><h2>Google Analytics y Tag Manager</h2>
+        <p class="small muted">Pegá el ID (o el código entero que te da Google: se queda con el ID). La web los carga en todas las páginas: inicio, turnero y páginas de gracias. Los eventos de la reserva también llegan (ver servicio, iniciar reserva, turno reservado, comprobante enviado, WhatsApp).</p>
+        <div class="row">${inp('tracking.ga4', 'Google Analytics 4 · ID de medición', S.tracking?.ga4 || '', 'placeholder="G-XXXXXXXXXX"')}${inp('tracking.gtm', 'Google Tag Manager · ID del contenedor', S.tracking?.gtm || '', 'placeholder="GTM-XXXXXXX"')}</div>
+        <p class="small muted">Si Analytics ya está configurado dentro de Tag Manager, cargá solo el de Tag Manager para no contar las visitas dos veces. Se guarda con "Guardar cambios".</p></div>
       ${GG ? `<div class="card form" id="ggCard"><h2>Reseñas de Google</h2>
         <p class="small muted">Muestra en la web las reseñas de la ficha de Casa Samadhi en Google (las 5 que da Google), con la nota y un botón para dejar una reseña. Se actualizan solas cada 12 horas. Hace falta una clave de Google Cloud con <b>Places API (New)</b> activada.</p>
         <label class="check"><input type="checkbox" id="ggOn" ${GG.enabled ? 'checked' : ''}> Mostrar las reseñas en la web</label>
@@ -980,7 +984,7 @@ async function viewSettings() {
     e.target.disabled = false;
   });
   $('#setSave').onclick = async () => {
-    const groups = { site: {}, booking: {}, pay: {}, giftcards: {} };
+    const groups = { site: {}, booking: {}, pay: {}, giftcards: {}, tracking: {} };
     for (const el of $$('[data-k]')) { const [grp, k] = el.dataset.k.split('.'); groups[grp][k] = el.type === 'checkbox' ? el.checked : el.value; }
     groups.giftcards.amounts = String(groups.giftcards.amounts).split(/[,;\s]+/).map((x) => Number(x.replace(/\D/g, ''))).filter(Boolean);
     try { for (const [k, v] of Object.entries(groups)) await api('/settings/' + k, { method: 'PUT', body: v }); toast('Configuración guardada'); } catch (e) { toast(e.message, true); }

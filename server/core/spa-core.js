@@ -28,6 +28,7 @@ function ensure(st) {
   st.integrations.google = { enabled: false, place_id: '', place_name: '', key: '', data: null, fetched_at: '', tried_at: '', last_error: '', ...(st.integrations.google || {}) };
   st.integrations.nifty = { enabled: false, url: '', secret: '', sent: 0, last_ok: '', last_error: '', fails: 0, retry_at: 0, ...(st.integrations.nifty || {}) };
   st.settings.pay = { ...structuredClone(PAYMENTS), ...(st.settings.pay || {}) };
+  st.settings.tracking = { ga4: '', gtm: '', ...(st.settings.tracking || {}) };
   migrate(st);
 }
 /** Cambios de datos que se aplican una sola vez a estados ya guardados (no pisan lo que se edite después). */
@@ -450,6 +451,8 @@ export function publicSite(st, env) {
     faq: S.content.faq,
     terms: S.content.terms,
     reviews: googlePublic(st),
+    // Google Analytics 4 y Google Tag Manager (Configuración → Medición): la web los carga si están.
+    tracking: { ga4: S.tracking?.ga4 || '', gtm: S.tracking?.gtm || '' },
     mock: !!env.mock,
   };
 }
@@ -1804,6 +1807,13 @@ export async function handle(st, env, req) {
       const key = A[1];
       const S = st.settings;
       if (key === 'site') { for (const k of Object.keys(SITE)) if (body[k] !== undefined) S.site[k] = clean(body[k], 300); }
+      else if (key === 'tracking') {
+        ensure(st);
+        // Acepta el ID solo o el código entero que da Google (se queda con el ID).
+        const pick = (v, re) => { const t = String(v || '').trim(); if (!t) return ''; const m = t.toUpperCase().match(re); return m ? m[0] : null; };
+        if (body.ga4 !== undefined) { const v = pick(body.ga4, /G-[A-Z0-9]{4,15}/); if (v === null) fail(422, 'Revisá el ID de Google Analytics: empieza con G- (por ejemplo G-AB12CD34EF).'); S.tracking.ga4 = v; }
+        if (body.gtm !== undefined) { const v = pick(body.gtm, /GTM-[A-Z0-9]{4,12}/); if (v === null) fail(422, 'Revisá el ID de Google Tag Manager: empieza con GTM- (por ejemplo GTM-ABC1234).'); S.tracking.gtm = v; }
+      }
       else if (key === 'pay') {
         ensure(st);
         for (const k of ['alias', 'cbu', 'holder', 'bank', 'cuit']) if (body[k] !== undefined) S.pay[k] = clean(body[k], 120);
