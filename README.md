@@ -29,7 +29,7 @@ Mismo diseño que la tienda [Samadhi Style](https://github.com/dianaponce-ai/sam
 - **Comprobante de transferencia**: la clienta lo sube (foto o PDF) desde la página del turno; queda en el turno del panel.
 - **Integración con Nifty** (Configuración): cada turno nuevo o que cambia se manda al embudo de Casa Samadhi en Nifty, firmado con la clave del cliente y sin datos de las clientas, con el canal de origen (Meta, Google u Otro, según los UTM, fbclid o gclid con los que llegó). En Vercel sale en el momento; en un servidor propio, cada minuto. Con reintentos.
 - **Turnos en el calendario**: la página del turno y los emails traen Agregar a Google Calendar y el archivo .ics (Apple, Outlook). Desde el link del email la clienta cambia el día u horario o cancela.
-- **Panel** (`/admin`, o desde el ícono de la persona en la web): menú a la izquierda en tres secciones — **Turnos** (agenda, turnos, horarios y bloqueos, servicios, gift cards, eventos), **CRM** (clientas, emails, arrepentimientos) y **Administración** (resumen, caja y facturación, asesoras de belleza, usuarios, textos de la web, configuración, historial).
+- **Panel** (`/admin`, o desde el ícono de la persona en la web): menú a la izquierda en tres secciones — **Turnos** (agenda, turnos, horarios y bloqueos, servicios, gift cards, eventos), **CRM** (clientas, emails, arrepentimientos) y **Administración** (resumen, caja y facturación, asesoras de belleza, usuarios, configuración, historial).
 - **Roles**: **Web master** y **Administración** ven todo; **Recepción** ve turnos, agenda, clientas, servicios, horarios, gift cards, eventos y la caja; cada **Asesora de belleza** ve sus turnos, sus clientas y sus comisiones. En Usuarios se crean todos los que hagan falta de cada rol (solo un web master crea otro web master). El web master (diana@nifty-agency.com) se crea sin contraseña: la define con "¿Olvidaste tu contraseña?", con `WEBMASTER_PASSWORD` en el `.env` o con `npm run create-admin`.
 - **Avisos automáticos**: a la clienta, confirmación, recordatorio 24 h antes, cancelación, gift card comprada y recibida. Al **equipo** (casasamadhi.laplata@gmail.com, se cambia en Configuración → Avisos al equipo): "Tenés un turno nuevo", reservas por transferencia para verificar, cancelaciones y la agenda del día. A cada **asesora**, a su correo (en su ficha de Asesoras): cada turno suyo que se confirma, con su comisión, y los que se cancelan.
 - Legales argentinos: Botón de arrepentimiento, leyenda AAIP y enlace a Defensa del Consumidor.
@@ -83,6 +83,6 @@ Necesita Node 22 con disco (Railway, Render, un VPS…): sin `DATABASE_URL` guar
 - Horarios de atención (vienen de lunes a sábado de 10 a 19): Panel → Horarios y bloqueos.
 - Duraciones de los servicios que no figuraban en Instagram (manicuría): Panel → Servicios.
 - Porcentaje de seña (30%) y política de cancelación (24 h): Panel → Configuración.
-- Razón social y CUIT en los términos: Panel → Textos de la web.
+- Razón social y CUIT en los términos: no se editan desde el panel; van en los textos guardados (`settings.content.terms`).
 - Alias o CBU para las transferencias: Panel → Configuración → Medios de pago (sin eso, la web solo ofrece Mercado Pago).
 - Cargar las asesoras con sus servicios y comisiones: Panel → Asesoras.

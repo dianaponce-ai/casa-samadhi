@@ -64,10 +64,10 @@ const NAV_GROUPS = [
   ['Administración', [['resumen', 'Resumen'], ['caja', 'Caja y facturación'], ['ganancias', 'Ganancias y pérdidas'], ['asesoras', 'Asesoras de belleza'], ['historial', 'Historial de cambios']]],
   ['Turnos y servicios', [['agenda', 'Agenda'], ['turnos', 'Turnos'], ['servicios', 'Servicios'], ['horarios', 'Horarios y bloqueos'], ['giftcards', 'Gift cards'], ['eventos', 'Eventos']]],
   ['CRM', [['clientas', 'Clientas'], ['emails', 'Emails'], ['arrepentimientos', 'Arrepentimientos']]],
-  ['Configuración', [['configuracion', 'Configuración general'], ['usuarios', 'Usuarios'], ['contenido', 'Textos de la web']]],
+  ['Configuración', [['configuracion', 'Configuración general'], ['usuarios', 'Usuarios']]],
 ];
 const SECTIONS = NAV_GROUPS.flatMap(([, l]) => l);
-const ADMIN_ONLY = new Set(['contenido', 'configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias']);
+const ADMIN_ONLY = new Set(['configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias']);
 // Lo que ve una asesora: solo sus turnos, sus servicios, sus comisiones y lo que hizo.
 const PRO_SECTIONS = [['inicio', 'Inicio'], ['agenda', 'Mi agenda'], ['horarios', 'Mis días y horarios'], ['turnos', 'Mis turnos'], ['clientas', 'Mis clientas'], ['misservicios', 'Mis servicios'], ['comisiones', 'Mis comisiones'], ['actividad', 'Mi actividad']];
 const PRO_ALLOWED = new Set([...PRO_SECTIONS.map(([k]) => k), 'turno', 'clienta']);
@@ -86,7 +86,7 @@ function route() {
   renderNav({ turno: 'turnos', giftcard: 'giftcards', clienta: 'clientas', asesora: 'asesoras' }[sec] || sec);
   const view = $('#view');
   view.innerHTML = '<p class="muted">Cargando…</p>';
-  const fn = { agenda: () => viewAgenda(id), resumen: viewDashboard, turnos: viewBookings, turno: () => viewBooking(id), clientas: viewClients, clienta: () => viewClient(decodeURIComponent(id || '')), servicios: viewServices, horarios: () => (isPro() ? viewMySchedule() : viewHours()), giftcards: viewGifts, giftcard: () => viewGift(id), eventos: viewEvents, contenido: viewContent, emails: viewEmails, arrepentimientos: viewWithdrawals, configuracion: viewSettings, usuarios: viewUsers,
+  const fn = { agenda: () => viewAgenda(id), resumen: viewDashboard, turnos: viewBookings, turno: () => viewBooking(id), clientas: viewClients, clienta: () => viewClient(decodeURIComponent(id || '')), servicios: viewServices, horarios: () => (isPro() ? viewMySchedule() : viewHours()), giftcards: viewGifts, giftcard: () => viewGift(id), eventos: viewEvents, emails: viewEmails, arrepentimientos: viewWithdrawals, configuracion: viewSettings, usuarios: viewUsers,
     asesoras: viewPros, asesora: () => viewPro(id), caja: () => viewCash(id), ganancias: viewPnl, historial: viewAudit, inicio: viewProHome, misservicios: viewProServices, comisiones: () => viewCommissions(id), actividad: viewProActivity }[sec] || viewAgenda;
   Promise.resolve(fn()).catch((err) => { view.innerHTML = `<div class="notice">${esc(err.message)}</div>`; });
   view.focus({ preventScroll: true });
@@ -815,26 +815,6 @@ async function viewEvents(editId = null) {
     try { await (ed.id ? api('/events/' + ed.id, { method: 'PATCH', body }) : api('/events', { method: 'POST', body })); toast('Evento guardado'); viewEvents(); } catch (e) { $('#vErr').textContent = e.message; }
   };
   $('#vDel')?.addEventListener('click', (e) => confirmInline(e.target, '¿Borrar el evento?', async () => { await api('/events/' + ed.id, { method: 'DELETE' }); viewEvents(); }, 'Borrar'));
-}
-
-// ── Textos de la web ─────────────────────────────────────
-async function viewContent() {
-  const { settings: S } = await api('/settings');
-  const C = S.content;
-  $('#view').innerHTML = `<div class="page-head"><div><h1>Textos de la web</h1></div><div class="actions"><button class="btn primary" id="cSave">Guardar</button></div></div>
-    <div class="grid g2">
-      <div class="card form"><h2>Introducción de cada sección</h2>${S.categories.map((c) => `<label class="fl"><span>${esc(c.name)} · título</span><input data-ct="${c.key}" value="${esc(c.title)}"></label><label class="fl"><span>${esc(c.name)} · bajada</span><textarea data-ci="${c.key}" rows="2">${esc(c.intro)}</textarea></label>`).join('')}</div>
-      <div class="card form"><h2>Preguntas frecuentes</h2><div id="faqEd">${C.faq.map((f) => `<div class="faq-ed"><div class="faq-ed-f"><input data-q value="${esc(f.q)}"><textarea data-a rows="3">${esc(f.a)}</textarea></div><div class="faq-ed-b"><button class="btn sm" data-rmq>Quitar</button></div></div>`).join('')}</div><button class="btn sm" id="faqAdd">+ Pregunta</button></div>
-      <div class="card form legal-ed" style="grid-column:1/-1"><h2>Términos y condiciones</h2><p class="small muted">Formato: <code>### Subtítulo</code>, <code>- ítem</code>, <code>**negrita**</code>. Completá razón social y CUIT.</p><textarea id="cTerms" rows="18">${esc(C.terms)}</textarea></div>
-    </div>`;
-  $('#faqAdd').onclick = () => $('#faqEd').insertAdjacentHTML('beforeend', '<div class="faq-ed"><div class="faq-ed-f"><input data-q placeholder="Pregunta"><textarea data-a rows="3" placeholder="Respuesta"></textarea></div><div class="faq-ed-b"><button class="btn sm" data-rmq>Quitar</button></div></div>');
-  $('#faqEd').onclick = (e) => { if (e.target.closest('[data-rmq]')) e.target.closest('.faq-ed').remove(); };
-  $('#cSave').onclick = async () => {
-    try {
-      await api('/settings/content', { method: 'PUT', body: { faq: $$('#faqEd .faq-ed').map((x) => ({ q: x.querySelector('[data-q]').value, a: x.querySelector('[data-a]').value })), terms: $('#cTerms').value, categories: S.categories.map((c) => ({ key: c.key, title: $(`[data-ct="${c.key}"]`).value, intro: $(`[data-ci="${c.key}"]`).value })) } });
-      toast('Textos guardados');
-    } catch (e) { toast(e.message, true); }
-  };
 }
 
 // ── Emails ───────────────────────────────────────────────
