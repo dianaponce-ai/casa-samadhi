@@ -222,15 +222,6 @@ td.r, th.r { text-align: right; }
 .rank { width: 18px; color: var(--muted); font-size: 12px; text-align: right; }
 
 /* Contenido */
-.faq-ed { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
-.faq-ed-n { color: var(--muted); font-size: 12px; padding-top: 9px; text-align: right; }
-.faq-ed-f { display: grid; gap: 6px; }
-.faq-ed-f input { font-weight: 500; }
-.faq-ed-b { display: flex; gap: 4px; align-items: flex-start; }
-.faq-ed-b .btn { padding: 4px 9px; }
-.legal-ed { display: grid; gap: 10px; }
-.legal-ed textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; line-height: 1.55; }
-.legal-ed .btn { justify-self: start; }
 
 /* Probador: prendas */
 .garments { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
