@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seedState, handle, tick, slotsFor, ApiError, googleJob, googleDone } from '../server/core/spa-core.js';
+import { seedState, handle, tick, slotsFor, ApiError, googleJob, googleDone, googleReviews } from '../server/core/spa-core.js';
 
 // Reloj fijo: martes 3 de noviembre de 2026, 9:00 en Argentina (12:00 UTC)
 function makeEnv(start = Date.UTC(2026, 10, 3, 12, 0)) {
@@ -758,7 +758,7 @@ test('tiempo libre entre turnos por servicio: lo deja después de cada turno, sa
   assert.equal(old.settings.booking.gapMinutes, undefined);
 });
 
-test('reseñas de Google: se eligen en el panel, se leen de la ficha y la web muestra las que tienen texto', async () => {
+test('reseñas de Google: se eligen en el panel, se piden en el momento, no se guardan y hay tope mensual', async () => {
   const st = seedState(), env = makeEnv();
   const adm = { id: 99, email: 'adm@x.com', name: 'Adm', role: 'admin' }, recep = { id: 98, email: 'r@x.com', name: 'R', role: 'staff' };
   const calls = [];
@@ -778,26 +778,39 @@ test('reseñas de Google: se eligen en el panel, se leen de la ficha y la web mu
   const found = await call(st, env, 'POST', '/api/admin/google/search', { q: 'Casa Samadhi La Plata', key }, adm);
   assert.equal(found.places[0].id, 'ChIJcasa123456');
   const v = await call(st, env, 'PUT', '/api/admin/google', { enabled: true, place_id: found.places[0].id, place_name: 'Casa Samadhi', key }, adm);
-  assert.equal(v.count, 37);
   assert.equal(v.has_key, true);
+  assert.equal(v.cap, 900);
   assert.ok(!JSON.stringify(v).includes(key)); // la clave no vuelve al panel
+  assert.equal(calls.filter((c) => c[0] === 'details').length, 0); // guardar no gasta consultas
   const site = await call(st, env, 'GET', '/api/site');
-  assert.equal(site.reviews.rating, 4.8);
-  assert.equal(site.reviews.reviews.length, 1); // la que no tiene texto no se muestra
-  assert.equal(site.reviews.reviews[0].author, 'Lucía F.');
   assert.ok(site.reviews.write_url.includes('ChIJcasa123456'));
   assert.ok(!JSON.stringify(site).includes(key));
-  // Se vuelve a pedir a las 12 horas; si falla, se reintenta en una hora y se siguen mostrando las últimas.
+  // La prueba del panel muestra lo que hay en Google y cuenta como consulta.
+  await assert.rejects(call(st, env, 'POST', '/api/admin/google/refresh', {}, recep), (e) => e.status === 403);
+  const t = await call(st, env, 'POST', '/api/admin/google/refresh', {}, adm);
+  assert.deepEqual([t.test.rating, t.test.count, t.test.shown, t.used], [4.8, 37, 1, 1]);
+  const live = googleReviews({ ...place, reviews: [...place.reviews, { rating: 5, text: { text: 'Muy lindo', languageCode: 'es' }, originalText: { text: 'Lovely', languageCode: 'en' } }] });
+  assert.equal(live.reviews.length, 2); // la que no tiene texto no se muestra
+  assert.equal(live.reviews[0].author, 'Lucía F.');
+  assert.deepEqual(live.reviews.map((r) => r.translated), [false, true]);
+  // Nada de lo que responde Google queda guardado, y lo que se guardaba antes se borra.
+  st.integrations.google.data = { reviews: [{ text: 'vieja' }] };
+  await call(st, env, 'GET', '/api/site');
+  assert.ok(!('data' in st.integrations.google));
+  assert.ok(!JSON.stringify(st).includes('head spa es increíble'));
+  // Tope mensual: al llegar no se consulta más y la sección no se muestra; el mes siguiente vuelve a cero.
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/google', { cap: 5000 }, adm), (e) => e.status === 422);
+  await call(st, env, 'PUT', '/api/admin/google', { cap: 2 }, adm);
+  assert.equal(googleJob(st, env).place_id, 'ChIJcasa123456');
   assert.equal(googleJob(st, env), null);
-  env.advance(12 * 3600e3 + 1);
-  const job = googleJob(st, env);
-  assert.equal(job.place_id, 'ChIJcasa123456');
-  googleDone(st, env, job, { ok: false, error: 'HTTP 403' });
-  assert.equal((await call(st, env, 'GET', '/api/admin/google', {}, adm)).last_error, 'HTTP 403');
-  assert.equal((await call(st, env, 'GET', '/api/site')).reviews.count, 37);
-  assert.equal(googleJob(st, env), null);
-  env.advance(3600e3 + 1);
+  assert.equal((await call(st, env, 'GET', '/api/site')).reviews, null);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/google/refresh', {}, adm), (e) => e.status === 422);
+  env.advance(32 * 86400e3);
+  assert.ok((await call(st, env, 'GET', '/api/site')).reviews);
   assert.ok(googleJob(st, env));
+  assert.equal(googleDone(st, { ok: false, error: 'HTTP 403' }), true);
+  assert.equal(googleDone(st, { ok: false, error: 'HTTP 403' }), false);
+  assert.equal((await call(st, env, 'GET', '/api/admin/google', {}, adm)).last_error, 'HTTP 403');
   // Apagadas, la web no las muestra.
   await call(st, env, 'PUT', '/api/admin/google', { enabled: false }, adm);
   assert.equal((await call(st, env, 'GET', '/api/site')).reviews, null);

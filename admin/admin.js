@@ -920,6 +920,7 @@ async function viewWithdrawals() {
 }
 
 // ── Configuración ────────────────────────────────────────
+let ggTest = null; // última prueba de las reseñas de Google (solo en pantalla)
 async function viewSettings() {
   const [{ settings: S }, NF, GG, PR] = await Promise.all([api('/settings'), api('/nifty').catch(() => null), api('/google').catch(() => null), api('/pros').catch(() => ({ pros: [] }))]);
   const mpPros = PR.pros.filter((x) => x.has_mp && x.active);
@@ -951,16 +952,17 @@ async function viewSettings() {
         <div class="row">${inp('tracking.ga4', 'Google Analytics 4 · ID de medición', S.tracking?.ga4 || '', 'placeholder="G-XXXXXXXXXX"')}${inp('tracking.gtm', 'Google Tag Manager · ID del contenedor', S.tracking?.gtm || '', 'placeholder="GTM-XXXXXXX"')}</div>
         <p class="small muted">Si Analytics ya está configurado dentro de Tag Manager, cargá solo el de Tag Manager para no contar las visitas dos veces. Se guarda con "Guardar cambios".</p></div>
       ${GG ? `<div class="card form" id="ggCard"><h2>Reseñas de Google</h2>
-        <p class="small muted">Muestra en la web las reseñas de la ficha de Casa Samadhi en Google (las 5 que da Google), con la nota y un botón para dejar una reseña. Se actualizan solas cada 12 horas. Hace falta una clave de Google Cloud con <b>Places API (New)</b> activada.</p>
+        <p class="small muted">Muestra en la web las reseñas de la ficha de Casa Samadhi en Google (hasta 5, las que tienen texto), con la nota y un botón para dejar una reseña. Se le piden a Google en el momento, cuando alguien llega a esa parte de la página; no se guardan, porque Google no lo permite. Hace falta una clave de Google Cloud con <b>Places API (New)</b> activada.</p>
         <label class="check"><input type="checkbox" id="ggOn" ${GG.enabled ? 'checked' : ''}> Mostrar las reseñas en la web</label>
         <label class="fl"><span>Clave de Google (API key)</span><input id="ggKey" type="password" autocomplete="off" placeholder="${GG.has_key ? 'Guardada (escribí una nueva para cambiarla)' : GG.env_key ? 'Cargada en el servidor' : 'AIza…'}"></label>
         <div class="row"><label class="fl"><span>Buscar la ficha en Google</span><input id="ggQ" value="Casa Samadhi La Plata"></label></div>
         <div class="actions" style="justify-content:flex-start"><button class="btn" id="ggFind">Buscar</button></div>
         <div id="ggRes"></div>
         <label class="fl"><span>Ficha elegida${GG.place_name ? ` · <b>${esc(GG.place_name)}</b>` : ''}</span><input id="ggId" value="${esc(GG.place_id || '')}" placeholder="Place ID (se completa al elegir la ficha)"></label>
-        <p class="small">${GG.count ? `En Google: <b>${String(GG.rating.toFixed(1)).replace('.', ',')} ★</b> con ${GG.count} reseñas · en la web se ven ${GG.shown}${GG.fetched_at ? ` · actualizado ${at(GG.fetched_at)}` : ''}${GG.url ? ` · <a href="${esc(GG.url)}" target="_blank" rel="noopener">ver la ficha</a>` : ''}` : GG.place_id ? 'Todavía no se leyeron las reseñas de esta ficha.' : 'Todavía no se eligió la ficha.'}</p>
+        <label class="fl"><span>Tope de consultas por mes</span><input id="ggCap" type="number" min="1" max="1000" value="${esc(GG.cap)}"><span class="help">Google regala 1.000 por mes. Al llegar al tope, la sección deja de mostrarse hasta el mes siguiente. Van ${GG.used} este mes.</span></label>
+        <p class="small">${ggTest ? `En Google: <b>${esc(ggTest.name)}</b> · ${String(ggTest.rating.toFixed(1)).replace('.', ',')} ★ con ${ggTest.count} ${ggTest.count === 1 ? 'reseña' : 'reseñas'} · en la web se ${ggTest.shown === 1 ? 've' : 'ven'} ${ggTest.shown}${ggTest.url ? ` · <a href="${esc(ggTest.url)}" target="_blank" rel="noopener">ver la ficha</a>` : ''}` : GG.place_id ? 'Tocá Probar ahora para ver qué responde Google.' : 'Todavía no se eligió la ficha.'}</p>
         ${GG.last_error ? `<p class="err">Último error: ${esc(GG.last_error)}</p>` : ''}<p class="err" id="ggErr"></p>
-        <div class="actions"><button class="btn" id="ggRefresh">Actualizar ahora</button><button class="btn primary" id="ggSave">Guardar reseñas</button></div></div>` : ''}
+        <div class="actions"><button class="btn" id="ggRefresh">Probar ahora</button><button class="btn primary" id="ggSave">Guardar reseñas</button></div></div>` : ''}
       <div class="card form"><h2>Medios de pago de la seña</h2>
         <label class="check"><input type="checkbox" data-k="pay.mpEnabled" ${p.mpEnabled !== false ? 'checked' : ''}> Mercado Pago (se confirma solo al acreditarse)</label>
         <p class="small muted">La seña se cobra con el Mercado Pago de la asesora que atiende el turno: se carga en Asesoras de belleza → la ficha → Cobro de señas. ${mpPros.length ? `Lo tienen: ${mpPros.map((x) => esc(x.name)).join(', ')}.` : '<b>Todavía ninguna asesora lo tiene cargado.</b>'}</p>
@@ -990,12 +992,12 @@ async function viewSettings() {
   });
   $('#ggSave')?.addEventListener('click', async (e) => {
     e.target.disabled = true; $('#ggErr').textContent = '';
-    try { await api('/google', { method: 'PUT', body: { enabled: $('#ggOn').checked, place_id: $('#ggId').value, place_name: ggName, ...($('#ggKey').value ? { key: $('#ggKey').value } : {}) } }); toast('Reseñas guardadas'); viewSettings(); }
+    try { await api('/google', { method: 'PUT', body: { enabled: $('#ggOn').checked, cap: Number($('#ggCap').value), place_id: $('#ggId').value, place_name: ggName, ...($('#ggKey').value ? { key: $('#ggKey').value } : {}) } }); ggTest = null; toast('Reseñas guardadas'); viewSettings(); }
     catch (err) { $('#ggErr').textContent = err.message; e.target.disabled = false; }
   });
   $('#ggRefresh')?.addEventListener('click', async (e) => {
     e.target.disabled = true; $('#ggErr').textContent = '';
-    try { await api('/google/refresh', { method: 'POST', body: {} }); toast('Reseñas actualizadas'); viewSettings(); } catch (err) { $('#ggErr').textContent = err.message; e.target.disabled = false; }
+    try { ggTest = (await api('/google/refresh', { method: 'POST', body: {} })).test; toast('Google respondió bien'); viewSettings(); } catch (err) { $('#ggErr').textContent = err.message; e.target.disabled = false; }
   });
   $('#nfTest')?.addEventListener('click', async (e) => {
     e.target.disabled = true; $('#nfErr').textContent = '';
