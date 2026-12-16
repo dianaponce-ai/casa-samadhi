@@ -252,9 +252,15 @@ function capacityOf(st, resource) { return Math.max(1, Number(st.settings.resour
 export const prosAll = (st) => st.staff.filter((u) => u.role === 'pro');
 export const prosFor = (st, service) => prosAll(st).filter((u) => u.active !== false && (u.services || []).includes(service.id));
 const proName = (st, id) => st.staff.find((u) => u.id === id)?.name || '';
-function proFree(st, nowMs, proId, date, startMin, dur, ignoreId = null) {
-  return !st.bookings.some((b) => b.pro_id === proId && b.id !== ignoreId && b.start.startsWith(date) && blocking(b, nowMs)
-    && startMin < toMin(b.start.slice(11)) + b.duration && toMin(b.start.slice(11)) < startMin + dur);
+/** Minutos libres que se dejan entre un turno y el siguiente (Configuración → Turnos). No se aplican dentro de una misma reserva de varios servicios. */
+const gapOf = (st) => Math.min(120, Math.max(0, Math.round(Number(st.settings.booking.gapMinutes) || 0)));
+function proFree(st, nowMs, proId, date, startMin, dur, ignoreId = null, group = null) {
+  const gap = gapOf(st);
+  return !st.bookings.some((b) => {
+    if (b.pro_id !== proId || b.id === ignoreId || !b.start.startsWith(date) || !blocking(b, nowMs)) return false;
+    const g = group && b.group === group ? 0 : gap, from = toMin(b.start.slice(11));
+    return startMin < from + b.duration + g && from < startMin + dur + g;
+  });
 }
 // ── Horario de cada asesora ──────────────────────────────
 // Cada asesora sigue el horario de la casa (schedule = null) o tiene el suyo: { 0..6: [{ from, to }] }.
@@ -319,17 +325,17 @@ async function scheduleRoute(st, env, method, sub, body, p, staff) {
   fail(404, 'No existe esa ruta.');
 }
 /** Elige quién atiende: la asesora pedida si está libre, o la que tenga menos turnos ese día. */
-function pickPro(st, env, service, date, time, { pro = null, ignoreId = null } = {}) {
+function pickPro(st, env, service, date, time, { pro = null, ignoreId = null, group = null } = {}) {
   const pros = prosFor(st, service);
   if (!pros.length) return null;
   const nowMs = env.now(), t = toMin(time), dur = Math.max(5, Number(service.duration) || 60);
-  const free = pros.filter((p) => (!pro || p.id === Number(pro)) && proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId));
+  const free = pros.filter((p) => (!pro || p.id === Number(pro)) && proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group));
   const load = (p) => st.bookings.filter((b) => b.pro_id === p.id && b.start.startsWith(date) && blocking(b, nowMs)).length;
   return free.sort((a, b) => load(a) - load(b))[0] || null;
 }
 
 /** Horarios libres de un servicio para un día. `ignoreId`: turno que se está reprogramando. `pro`: con quién. */
-export function slotsFor(st, env, service, date, { ignoreId = null, staff = false, pro = null } = {}) {
+export function slotsFor(st, env, service, date, { ignoreId = null, staff = false, pro = null, group = null } = {}) {
   const B = st.settings.booking;
   const nowMs = env.now();
   const today = dayKey(localNow(env));
@@ -341,7 +347,7 @@ export function slotsFor(st, env, service, date, { ignoreId = null, staff = fals
   const step = Math.max(5, Number(B.slotStep) || 30);
   const cap = capacityOf(st, service.resource);
   const taken = st.bookings.filter((b) => b.id !== ignoreId && b.resource === service.resource && b.start.startsWith(date) && blocking(b, nowMs))
-    .map((b) => [toMin(b.start.slice(11)), toMin(b.start.slice(11)) + b.duration]);
+    .map((b) => { const g = group && b.group === group ? 0 : gapOf(st); return [toMin(b.start.slice(11)) - g, toMin(b.start.slice(11)) + b.duration + g]; });
   const blocks = st.blocks.filter((k) => !k.pro_id && k.date === date && (k.resource === 'all' || k.resource === service.resource))
     .map((k) => [k.from ? toMin(k.from) : 0, k.to ? toMin(k.to) : 24 * 60]);
   const minStart = nowMs + (staff ? 0 : Number(B.minNoticeHours) || 0) * 3600e3;
@@ -356,7 +362,7 @@ export function slotsFor(st, env, service, date, { ignoreId = null, staff = fals
       const overlaps = (r) => t < r[1] && r[0] < t + dur;
       if (blocks.some(overlaps)) continue;
       if (taken.filter(overlaps).length >= cap) continue;
-      if (cands && !cands.some((p) => proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId))) continue;
+      if (cands && !cands.some((p) => proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group))) continue;
       out.push(toHHMM(t));
     }
   }
@@ -549,8 +555,8 @@ async function createBooking(st, env, body, customer = null) {
   const made = [];
   try {
     for (const it of items) {
-      if (!slotsFor(st, env, it.s, it.date, { pro: it.pro }).includes(it.time)) fail(409, items.length > 1 ? `El horario de ${it.s.name} se acaba de ocupar. Elegí otro, por favor.` : 'Ese horario se acaba de ocupar. Elegí otro, por favor.', { taken: true });
-      const pro = pickPro(st, env, it.s, it.date, it.time, { pro: it.pro });
+      if (!slotsFor(st, env, it.s, it.date, { pro: it.pro, group }).includes(it.time)) fail(409, items.length > 1 ? `El horario de ${it.s.name} se acaba de ocupar. Elegí otro, por favor.` : 'Ese horario se acaba de ocupar. Elegí otro, por favor.', { taken: true });
+      const pro = pickPro(st, env, it.s, it.date, it.time, { pro: it.pro, group });
       const price = Number(it.s.price) || 0;
       const deposit = price ? roundTo100(price * pct / 100) : 0;
       const giftApplied = Math.min(giftLeft, price); giftLeft -= giftApplied;
@@ -635,7 +641,7 @@ async function settleTransfer(st, env, b, staff, ok, amount = null) {
   const due = sum(list, 'deposit_due');
   const got = amount === null || amount === '' ? due : Math.max(0, Math.round(Number(amount) || 0));
   for (const x of list) {
-    const free = x.status === 'pending_transfer' || slotsFor(st, env, { ...(st.services.find((s) => s.id === x.service_id) || x), duration: x.duration, resource: x.resource, days: [] }, x.start.slice(0, 10), { ignoreId: x.id, staff: true, pro: x.pro_id }).includes(x.start.slice(11));
+    const free = x.status === 'pending_transfer' || slotsFor(st, env, { ...(st.services.find((s) => s.id === x.service_id) || x), duration: x.duration, resource: x.resource, days: [] }, x.start.slice(0, 10), { ignoreId: x.id, staff: true, pro: x.pro_id, group: x.group }).includes(x.start.slice(11));
     x.deposit_paid = due ? Math.round(got * (x.deposit_due / due)) : 0; x.deposit_at = iso(env);
     x.status = free ? 'confirmed' : 'attention';
     x.history.push({ at: iso(env), text: free ? `Transferencia recibida (${fmtMoney(x.deposit_paid)}), confirmada por ${who}` : `Transferencia recibida fuera de término y el horario ya estaba ocupado (${who}): reprogramar o devolver` });
@@ -699,7 +705,7 @@ export async function applyPayment(st, env, { kind, token: tk, status, amount, p
         if (x.status === 'expired') {
           // Pagó después de que venció la reserva: si el horario sigue libre lo confirmamos; si no, queda para revisar.
           const s = st.services.find((y) => y.id === x.service_id);
-          const free = s && slotsFor(st, env, { ...s, duration: x.duration, resource: x.resource }, x.start.slice(0, 10), { ignoreId: x.id, staff: true, pro: x.pro_id }).includes(x.start.slice(11));
+          const free = s && slotsFor(st, env, { ...s, duration: x.duration, resource: x.resource }, x.start.slice(0, 10), { ignoreId: x.id, staff: true, pro: x.pro_id, group: x.group }).includes(x.start.slice(11));
           x.status = free ? 'confirmed' : 'attention';
           x.history.push({ at: iso(env), text: free ? 'Seña acreditada fuera de término; el horario seguía libre.' : 'Seña acreditada fuera de término y el horario ya estaba ocupado: hay que reprogramar o devolver.' });
         } else { x.status = 'confirmed'; x.history.push({ at: iso(env), text: `Seña acreditada por Mercado Pago (${fmtMoney(x.deposit_paid)})` }); }
@@ -988,6 +994,18 @@ function createClient(st, env, body, staff) {
   st.crm[k] = { manual: true, name: clean(body.name, 80), phone, email, address: clean(body.address, 160), birthday: /^\d{4}-\d{2}-\d{2}$/.test(String(body.birthday || '')) ? body.birthday : '', notes: '', preferences: '', tags: [], photos: [], created_at: iso(env), updated_at: iso(env), updated_by: staff?.name || staff?.email || '' };
   return clientDetail(st, env, k);
 }
+/** Borra la cuenta de la web de una clienta (solo administración). Ya no puede entrar a Mi cuenta; sus turnos, gift cards y ficha quedan. */
+function deleteClientAccount(st, env, key) {
+  const k = String(key || '').toLowerCase();
+  const row = clientRows(st, env).find((c) => c.key === k);
+  if (!row) fail(404, 'No encontramos esa clienta.');
+  const emails = new Set([k, String(row.email || '').toLowerCase()].filter(Boolean));
+  const acc = st.customers.find((x) => emails.has(String(x.email || '').toLowerCase()));
+  if (!acc) fail(404, 'Esta clienta no tiene cuenta en la web.');
+  st.customers = st.customers.filter((x) => x !== acc);
+  st.resets.filter((r) => r.email === acc.email).forEach((r) => (r.used = true));
+  return { ok: true, email: acc.email, name: acc.name || row.name };
+}
 export const MAX_CLIENT_PHOTOS = 60;
 /** Fotos de antes y después de una clienta (la de antes es opcional). */
 async function addClientPhoto(st, env, body, staff) {
@@ -1256,7 +1274,7 @@ export async function handle(st, env, req) {
       const date = String(body.date || ''), time = String(body.time || '');
       const s = st.services.find((x) => x.id === b.service_id);
       if (!s || !isDate(date) || !/^\d{2}:\d{2}$/.test(time)) fail(422, 'Elegí el día y el horario.');
-      if (!slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, pro: b.pro_id }).includes(time)) fail(409, 'Ese horario ya no está libre. Elegí otro.', { taken: true });
+      if (!slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, pro: b.pro_id, group: b.group }).includes(time)) fail(409, 'Ese horario ya no está libre. Elegí otro.', { taken: true });
       const prev = b.start;
       b.start = `${date} ${time}`; b.reminded = false;
       b.history.push({ at: iso(env), text: `La clienta cambió el turno de ${prev} a ${b.start}` });
@@ -1427,7 +1445,7 @@ export async function handle(st, env, req) {
         const pid = Number(body.pro_id) || null;
         const p = pid ? prosAll(st).find((x) => x.id === pid) : null;
         if (pid && !p) fail(422, 'Elegí una asesora.');
-        if (p && !body.force && !proFree(st, env.now(), p.id, b.start.slice(0, 10), toMin(b.start.slice(11)), b.duration, b.id)) fail(409, `${p.name} ya tiene otro turno a esa hora. Si igual querés asignárselo, marcá "Cargar igual".`, { taken: true });
+        if (p && !body.force && !proFree(st, env.now(), p.id, b.start.slice(0, 10), toMin(b.start.slice(11)), b.duration, b.id, b.group)) fail(409, `${p.name} ya tiene otro turno a esa hora. Si igual querés asignárselo, marcá "Cargar igual".`, { taken: true });
         const before = b.pro_name || 'nadie';
         b.pro_id = p?.id || null; b.pro_name = p?.name || '';
         if (b.status !== 'completed') b.commission_percent = null;
@@ -1438,7 +1456,7 @@ export async function handle(st, env, req) {
       if (body.date || body.time) {
         const s = st.services.find((x) => x.id === b.service_id) || { ...b, days: [] };
         const date = body.date || b.start.slice(0, 10), time = body.time || b.start.slice(11);
-        if (!body.force && !slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, staff: true, pro: b.pro_id }).includes(time)) fail(409, 'Ese horario está ocupado (o la asesora no está libre) o queda fuera del horario de atención.', { taken: true });
+        if (!body.force && !slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, staff: true, pro: b.pro_id, group: b.group }).includes(time)) fail(409, 'Ese horario está ocupado (o la asesora no está libre) o queda fuera del horario de atención.', { taken: true });
         b.history.push({ at: iso(env), text: `Reprogramado de ${b.start} a ${date} ${time} por ${who}` });
         changes.push(`horario ${b.start} → ${date} ${time}`);
         b.start = `${date} ${time}`; b.reminded = false;
@@ -1467,6 +1485,7 @@ export async function handle(st, env, req) {
   if (A[0] === 'clients' && method === 'POST' && !A[1]) { const r = createClient(st, env, body, staff); audit(st, env, staff, `Cargó a la clienta ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'POST') { const r = await addClientPhoto(st, env, body, staff); audit(st, env, staff, `Sumó fotos de antes y después a ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'DELETE') { const r = await removeClientPhoto(st, env, body); audit(st, env, staff, `Borró una foto de ${r.client.name}`); return ok(r); }
+  if (A[0] === 'clients' && A[1] === 'account' && method === 'DELETE') { needAdmin(staff); const r = deleteClientAccount(st, env, body.key || q.key); audit(st, env, staff, `Borró la cuenta web de ${r.name} (${r.email})`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'ficha' && method === 'PATCH') { const r = saveClient(st, env, body.key, body, staff); audit(st, env, staff, `Editó la ficha de ${r.client.name}`); return ok(r); }
 
 
@@ -1623,7 +1642,7 @@ export async function handle(st, env, req) {
       }
       else if (key === 'booking') {
         const n = (k, min, max) => { if (body[k] !== undefined) S.booking[k] = Math.max(min, Math.min(max, Math.round(Number(body[k]) || 0))); };
-        n('depositPercent', 0, 100); n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
+        n('depositPercent', 0, 100); n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('gapMinutes', 0, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
         if (body.staffEmails !== undefined) S.booking.staffEmails = clean(body.staffEmails, 300);
       } else if (key === 'hours') {
         const h = {};

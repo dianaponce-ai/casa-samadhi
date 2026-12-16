@@ -713,3 +713,43 @@ test('la web sin JavaScript (Google, revisión de anuncios): links reales de Wha
   assert.ok(html.includes('href="/turnos?seccion=manicuria" data-book-cat="manicuria">Reservar manicuría</a>'));
   assert.ok(!/<button[^>]*data-book[\s>]/.test(html), 'los Reservar son links, no botones');
 });
+
+test('administración borra la cuenta web de una clienta: ya no entra, pero quedan sus turnos y su ficha', async () => {
+  const st = seedState(), env = makeEnv();
+  await handle(st, env, { method: 'POST', path: '/api/account/register', query: {}, body: { name: 'Ana Prueba', email: 'ana@ejemplo.com', phone: '221 555 1234', password: 'claveclave' } });
+  await handle(st, env, { method: 'POST', path: '/api/bookings', query: {}, body: { service_id: 1, date: '2026-11-04', time: '10:00', ...who }, customer: st.customers[0] });
+  const admin = { id: 90, email: 'adm@x.com', name: 'Adm', role: 'admin' }, recep = { id: 91, email: 'r@x.com', name: 'Rec', role: 'staff' };
+  st.staff.push(admin, recep);
+  await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, recep), (e) => e.status === 403);
+  const r = await call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin);
+  assert.equal(r.email, 'ana@ejemplo.com');
+  assert.equal(st.customers.length, 0);
+  await assert.rejects(handle(st, env, { method: 'POST', path: '/api/account/login', query: {}, body: { email: 'ana@ejemplo.com', password: 'claveclave' } }), (e) => e.status === 401);
+  const f = await call(st, env, 'GET', '/api/admin/clients/ficha?key=ana@ejemplo.com', {}, admin);
+  assert.equal(f.client.account, false);
+  assert.equal(f.bookings.length, 1);
+  assert.ok(st.audit.some((a) => a.action.includes('Borró la cuenta web')));
+  await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin), (e) => e.status === 404);
+});
+
+test('espacio entre turnos: deja libres esos minutos antes y después, salvo dentro de una misma reserva', async () => {
+  const st = bare(), env = makeEnv();
+  const adm = { id: 99, email: 'adm@x.com', name: 'Adm', role: 'admin' };
+  const slots = async () => (await call(st, env, 'GET', '/api/availability?service=1&days=2')).days[1].slots;
+  await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '12:00', ...who });
+  const sinEspacio = await slots();
+  assert.ok(sinEspacio.includes('11:00') && sinEspacio.includes('13:00'));
+  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 15 }, adm);
+  assert.equal(st.settings.booking.gapMinutes, 15);
+  const conEspacio = await slots();
+  assert.ok(!conEspacio.includes('11:00') && !conEspacio.includes('13:00'));
+  assert.ok(conEspacio.includes('10:30') || conEspacio.includes('10:00'));
+  assert.ok(conEspacio.includes('13:30'));
+  // Dos servicios seguidos de la misma clienta en la misma reserva siguen pudiendo ir pegados.
+  const g = await call(st, env, 'POST', '/api/bookings', { items: [{ service_id: 1, date: '2026-11-05', time: '10:00' }, { service_id: 2, date: '2026-11-05', time: '11:00' }], ...who });
+  assert.equal(g.booking.items.length, 2);
+  // Otra clienta, en cambio, no puede reservar pegada.
+  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '12:30', ...who, email: 'otra@ejemplo.com' }), (e) => e.status === 409);
+  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 999 }, adm);
+  assert.equal(st.settings.booking.gapMinutes, 120);
+});

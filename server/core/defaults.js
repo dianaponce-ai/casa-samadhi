@@ -98,6 +98,7 @@ export const BOOKING = {
   minNoticeHours: 3, // anticipación mínima para reservar online
   maxDaysAhead: 45,
   slotStep: 30, // cada cuántos minutos arrancan los turnos
+  gapMinutes: 0, // minutos libres entre un turno y el siguiente (para preparar la sala o descansar)
   holdMinutes: 30, // cuánto se guarda el turno mientras se paga la seña
   cancelHours: 24, // hasta cuántas horas antes se puede cancelar online
   reminderHours: 24,
