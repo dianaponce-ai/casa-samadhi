@@ -75,7 +75,7 @@ if (standalone) {
 <meta name="theme-color" content="#f4efe6">
 <meta name="robots" content="noindex">
 ${metaPixel}
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%234c5a3d'/%3E%3Ctext x='32' y='45' font-family='Georgia,serif' font-size='34' fill='%23f4efe6' text-anchor='middle'%3ECS%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%234c5a3d'/%3E%3Ctext x='32' y='45' font-family='Georgia,serif' font-size='34' fill='%23f4efe6' text-anchor='middle'%3ECS%3C/text%3E%3C/svg%3E">
 ${page.replace('<meta name="claude:viewport-fit-sides" content="cover">\n', '').replace('</style>', '</style>\n</head>\n<body>')}</body>
 </html>
 `);
