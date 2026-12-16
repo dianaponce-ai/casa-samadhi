@@ -795,3 +795,32 @@ test('reseñas de Google: se eligen en el panel, se leen de la ficha y la web mu
   await call(st, env, 'PUT', '/api/admin/google', { enabled: false }, adm);
   assert.equal((await call(st, env, 'GET', '/api/site')).reviews, null);
 });
+
+test('asesora que también es administradora: ve todo el panel y sigue atendiendo sus turnos', async () => {
+  const st = seedState(), env = makeEnv();
+  const adm = { id: 900, email: 'adm@x.com', name: 'Adm', role: 'admin', password_hash: 'x$x' }; st.staff.push(adm);
+  const tri = st.staff.find((u) => u.name === 'Trinidad');
+  await call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { email: 'trini@ejemplo.com', password: 'claveclave10' }, adm);
+  const me = st.staff.find((u) => u.id === tri.id);
+  // Como asesora sola: no entra a lo de administración.
+  await assert.rejects(call(st, env, 'GET', '/api/admin/settings', {}, me), (e) => e.status === 403 || e.status === 404);
+  await assert.rejects(call(st, env, 'GET', '/api/admin/pros', {}, me), (e) => e.status === 403 || e.status === 404);
+  // Recepción no puede hacerla administradora.
+  await assert.rejects(call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { is_admin: true }, { id: 901, email: 'r@x.com', role: 'staff' }), (e) => e.status === 403);
+  const r = await call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { is_admin: true }, adm);
+  assert.equal(r.pro.is_admin, true);
+  assert.ok(st.audit.some((a) => a.action.includes('ahora también es administradora')));
+  const me2 = st.staff.find((u) => u.id === tri.id);
+  const who = (await call(st, env, 'GET', '/api/admin/me', {}, me2)).me;
+  assert.equal(who.is_admin, true);
+  assert.equal(who.role_label, 'Asesora de belleza · Administración');
+  assert.ok((await call(st, env, 'GET', '/api/admin/settings', {}, me2)).settings);
+  assert.ok((await call(st, env, 'GET', '/api/admin/pros', {}, me2)).pros.length >= 1);
+  assert.ok(Array.isArray((await call(st, env, 'GET', '/api/admin/users', {}, me2)).users));
+  // Sigue siendo asesora: le tocan los turnos de head spa.
+  await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', name: 'Ana Prueba', email: 'ana@ejemplo.com', phone: '221 555 1234', accept: true });
+  assert.equal(st.bookings.at(-1).pro_id, tri.id);
+  // Se le puede sacar.
+  await call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { is_admin: false }, adm);
+  await assert.rejects(call(st, env, 'GET', '/api/admin/settings', {}, st.staff.find((u) => u.id === tri.id)), (e) => e.status === 403 || e.status === 404);
+});
