@@ -23,8 +23,8 @@ export const config = {
   adminEmail: env('ADMIN_EMAIL'),
   adminPassword: env('ADMIN_PASSWORD'),
   webmasterPassword: env('WEBMASTER_PASSWORD'),
-  mp: { accessToken: env('MP_ACCESS_TOKEN'), webhookSecret: env('MP_WEBHOOK_SECRET') },
+  // Mercado Pago se carga en la ficha de cada asesora (Panel → Asesoras). MP_SIMULADO=1 simula los pagos (solo para probar en tu compu).
+  mp: { mock: env('MP_SIMULADO') === '1' },
   mail: { smtpUrl: env('SMTP_URL'), from: env('MAIL_FROM', 'Casa Samadhi <hola@casasamadhi.com.ar>') },
 };
-config.mp.mock = !config.mp.accessToken;
 if (!config.sessionSecret) { config.sessionSecret = crypto.randomBytes(32).toString('hex'); config.ephemeralSecret = true; }

@@ -233,6 +233,15 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 .mosaic img:nth-child(4) { grid-row: span 1; }
 
 /* ── Preguntas frecuentes ─────────────────────── */
+.wa-btn { gap: 12px; text-align: left; }
+.wa-btn svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.wa-btn span { display: grid; gap: 4px; }
+.wa-btn small { font-size: 11px; letter-spacing: .06em; text-transform: none; opacity: .75; }
+.sec-cta { display: flex; justify-content: center; margin-top: 40px; }
+.mani-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+.consult-btns { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 28px; }
+.consult-btns .caps { flex-basis: 100%; opacity: .7; }
+.visit .wa-btn { color: var(--marfil); }
 .reviews { border-top: 1px solid var(--linea); }
 .reviews .wrap { padding-block: 90px; }
 .rev-score { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin: 0; font-size: 15px; color: var(--suave); }

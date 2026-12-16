@@ -705,7 +705,9 @@ test('la web sin JavaScript (Google, revisión de anuncios): links reales de Wha
   const num = '549' + SITE.whatsapp.replace(/\D/g, '').replace(/^0/, '');
   const was = [...html.matchAll(/href="(https:\/\/wa\.me\/[^"?]+)/g)].map((m) => m[1]);
   assert.ok(was.length >= 4);
-  assert.ok(was.every((u) => u === 'https://wa.me/' + num), 'el WhatsApp del HTML es el de la casa');
+  const ok = [num, '549' + SITE.headspaConsultas.replace(/\D/g, '').replace(/^549?/, ''), '549' + SITE.maniConsultas.replace(/\D/g, '').replace(/^549?/, '')].map((n) => 'https://wa.me/' + n);
+  assert.ok(was.every((u) => ok.includes(u)), 'los WhatsApp del HTML son el de la casa o los de consultas');
+  assert.ok(was.includes(ok[1]) && was.includes(ok[2]), 'están los botones de consultas de head spa y manicuría');
   assert.ok(html.includes('href="/turnos" data-book>Reservar turno</a>'));
   assert.ok(html.includes('href="/turnos?seccion=manicuria" data-book-cat="manicuria">Reservar manicuría</a>'));
   assert.ok(!/<button[^>]*data-book[\s>]/.test(html), 'los Reservar son links, no botones');
@@ -729,26 +731,31 @@ test('administración borra la cuenta web de una clienta: ya no entra, pero qued
   await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin), (e) => e.status === 404);
 });
 
-test('espacio entre turnos: deja libres esos minutos antes y después, salvo dentro de una misma reserva', async () => {
+test('tiempo libre entre turnos por servicio: lo deja después de cada turno, salvo dentro de una misma reserva', async () => {
   const st = bare(), env = makeEnv();
   const adm = { id: 99, email: 'adm@x.com', name: 'Adm', role: 'admin' };
-  const slots = async () => (await call(st, env, 'GET', '/api/availability?service=1&days=2')).days[1].slots;
+  const slots = async (id = 1) => (await call(st, env, 'GET', `/api/availability?service=${id}&days=2`)).days[1].slots;
   await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '12:00', ...who });
   const sinEspacio = await slots();
   assert.ok(sinEspacio.includes('11:00') && sinEspacio.includes('13:00'));
-  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 15 }, adm);
-  assert.equal(st.settings.booking.gapMinutes, 15);
+  // El ritual esencial (1) deja 15 minutos después; el profundo (2), nada.
+  await call(st, env, 'PATCH', '/api/admin/services/1', { gapMinutes: 15 }, adm);
+  assert.equal(st.services.find((s) => s.id === 1).gapMinutes, 15);
   const conEspacio = await slots();
-  assert.ok(!conEspacio.includes('11:00') && !conEspacio.includes('13:00'));
-  assert.ok(conEspacio.includes('10:30') || conEspacio.includes('10:00'));
-  assert.ok(conEspacio.includes('13:30'));
+  assert.ok(!conEspacio.includes('13:00') && conEspacio.includes('13:30')); // después del turno de las 12
+  assert.ok(!conEspacio.includes('11:00') && conEspacio.includes('10:30')); // uno nuevo de 11 a 12 necesita 15' libres después
+  const profundo = await slots(2); // dura 90' y no deja tiempo libre
+  assert.ok(!profundo.includes('13:00') && profundo.includes('10:30'));
   // Dos servicios seguidos de la misma clienta en la misma reserva siguen pudiendo ir pegados.
   const g = await call(st, env, 'POST', '/api/bookings', { items: [{ service_id: 1, date: '2026-11-05', time: '10:00' }, { service_id: 2, date: '2026-11-05', time: '11:00' }], ...who });
   assert.equal(g.booking.items.length, 2);
-  // Otra clienta, en cambio, no puede reservar pegada.
-  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '12:30', ...who, email: 'otra@ejemplo.com' }), (e) => e.status === 409);
-  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 999 }, adm);
-  assert.equal(st.settings.booking.gapMinutes, 120);
+  await call(st, env, 'PATCH', '/api/admin/services/1', { gapMinutes: 999 }, adm);
+  assert.equal(st.services.find((s) => s.id === 1).gapMinutes, 120);
+  // Un estado con el espacio general de antes: pasa a cada servicio.
+  const old = bare(); old.settings.booking.gapMinutes = 10; old.meta.migrations = old.meta.migrations.filter((k) => k !== 'espacio-por-servicio-2026-12');
+  await call(old, env, 'GET', '/api/site');
+  assert.ok(old.services.every((s) => s.gapMinutes === 10));
+  assert.equal(old.settings.booking.gapMinutes, undefined);
 });
 
 test('reseñas de Google: se eligen en el panel, se leen de la ficha y la web muestra las que tienen texto', async () => {
@@ -823,4 +830,49 @@ test('asesora que también es administradora: ve todo el panel y sigue atendiend
   // Se le puede sacar.
   await call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { is_admin: false }, adm);
   await assert.rejects(call(st, env, 'GET', '/api/admin/settings', {}, st.staff.find((u) => u.id === tri.id)), (e) => e.status === 403 || e.status === 404);
+});
+
+test('cobro de señas por asesora: su Mercado Pago y su cuenta; sin cuenta propia, cobra la casa', async () => {
+  const st = seedState(), env = { ...makeEnv(), mock: false };
+  const pays = [];
+  env.createPayment = async (o) => (pays.push(o), `https://mp.test/${o.acct || 'casa'}`);
+  const adm = { id: 900, email: 'adm@x.com', name: 'Adm', role: 'admin', password_hash: 'x$x' }; st.staff.push(adm);
+  const tri = st.staff.find((u) => u.name === 'Trinidad');
+  // Sin Mercado Pago en ninguna asesora: la web no lo ofrece y, sin transferencia, no se puede señar online.
+  assert.equal((await call(st, env, 'GET', '/api/site')).booking.pay.mp, false);
+  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who }), (e) => e.status === 409);
+  assert.equal(st.bookings.length, 0);
+  assert.ok((await call(st, env, 'GET', '/api/admin/dashboard', {}, adm)).mp_missing);
+  await assert.rejects(call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { mp_token: 'cualquiera' }, adm), (e) => e.status === 422);
+  const r = await call(st, env, 'PATCH', `/api/admin/pros/${tri.id}`, { mp_token: 'APP_USR-1234567890-abcdefghijklmnopqrstuvwxyz', bank: { alias: 'trini.samadhi', holder: 'Trinidad P.', cbu: '' } }, adm);
+  assert.equal(r.pro.has_mp, true);
+  assert.ok(!JSON.stringify(r).includes('APP_USR')); // el token no vuelve al panel
+  assert.equal((await call(st, env, 'GET', '/api/site')).booking.pay.mp, true);
+  // Seña con Mercado Pago: va a la cuenta de Trinidad.
+  const b1 = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(pays.at(-1).accessToken, 'APP_USR-1234567890-abcdefghijklmnopqrstuvwxyz');
+  assert.equal(pays.at(-1).acct, `pro-${tri.id}`);
+  assert.equal(b1.pay_url, `https://mp.test/pro-${tri.id}`);
+  const full = await call(st, env, 'GET', `/api/admin/bookings/${st.bookings[0].id}`, {}, adm);
+  assert.equal(full.booking.payee_label, 'Trinidad (su Mercado Pago)');
+  // Transferencia: la clienta ve el alias de Trinidad (aunque la casa no tenga cuenta cargada).
+  st.settings.pay.transferEnabled = true;
+  const b2 = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, pay_method: 'transfer' });
+  assert.equal(b2.booking.transfer.alias, 'trini.samadhi');
+  assert.equal(b2.booking.transfer.pro_name, 'Trinidad');
+  assert.ok(env.sent.some((m) => m.html.includes('trini.samadhi')));
+  // Manicuría no tiene asesora con cuenta: cobra la casa (sin Mercado Pago de la casa, solo transferencia con sus datos).
+  st.settings.pay.alias = 'casa.samadhi';
+  const mani = st.services.find((s) => s.slug === 'dipping');
+  const b3 = await call(st, env, 'POST', '/api/bookings', { service_id: mani.id, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(b3.booking.transfer.alias, 'casa.samadhi');
+  // Gift cards: no se venden online hasta elegir quién las cobra.
+  st.settings.giftcards.enabled = true;
+  assert.equal((await call(st, env, 'GET', '/api/site')).giftcards.enabled, false);
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/giftcards', { payee_id: 99999 }, adm), (e) => e.status === 422);
+  await call(st, env, 'PUT', '/api/admin/settings/giftcards', { payee_id: tri.id }, adm);
+  assert.equal((await call(st, env, 'GET', '/api/site')).giftcards.enabled, true);
+  await call(st, env, 'POST', '/api/giftcards', { amount: 50000, buyer_name: 'Ana Prueba', buyer_email: 'ana@ejemplo.com', accept: true });
+  assert.equal(pays.at(-1).kind, 'gift');
+  assert.equal(pays.at(-1).acct, `pro-${tri.id}`);
 });

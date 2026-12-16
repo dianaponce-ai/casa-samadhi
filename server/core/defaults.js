@@ -76,6 +76,9 @@ export const SITE = {
   city: 'La Plata, Buenos Aires',
   whatsapp: '221 504-6554', // el único WhatsApp de la casa: head spa, manicuría, eventos y consultas
   ritualsWhatsapp: '', // ya no se usan: un solo número para todo
+  // Botones de consultas por WhatsApp de cada sección (se cambian en Configuración → La casa).
+  headspaConsultas: '+54 9 11 4928-2503',
+  maniConsultas: '+54 9 2216 79-4673',
   eventsWhatsapp: '',
   instagram: 'casasamadhistyle',
   storeInstagram: 'samadhistyle',
@@ -97,7 +100,6 @@ export const BOOKING = {
   minNoticeHours: 3, // anticipación mínima para reservar online
   maxDaysAhead: 45,
   slotStep: 30, // cada cuántos minutos arrancan los turnos
-  gapMinutes: 0, // minutos libres entre un turno y el siguiente (para preparar la sala o descansar)
   holdMinutes: 30, // cuánto se guarda el turno mientras se paga la seña
   cancelHours: 24, // hasta cuántas horas antes se puede cancelar online
   reminderHours: 24,

@@ -10,7 +10,7 @@ import { config, ROOT } from './lib/config.js';
 import { state, withState, kind, init } from './lib/store.js';
 import { sendEmail } from './lib/mail.js';
 import { createPayment, readPayment } from './integrations/mercadopago.js';
-import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone } from './core/spa-core.js';
+import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor } from './core/spa-core.js';
 
 // ── Contraseñas y sesiones ───────────────────────────────
 export function hashPassword(pw) {
@@ -112,8 +112,11 @@ app.post(['/api/account/forgot', '/api/account/reset'], limit(6, 30));
 app.post('/api/webhooks/mp', async (req, res) => {
   try {
     const id = req.body?.data?.id || req.query['data.id'] || req.query.id;
-    if (id && !(req.body?.type && req.body.type !== 'payment')) {
-      const p = await readPayment(id);
+    // acct: la seña se cobró con el Mercado Pago de una asesora (se lee con su token).
+    const acct = String(req.query.acct || '');
+    const key = acct ? await withState((st) => mpTokenFor(st, acct), false) : '';
+    if (id && !(req.body?.type && req.body.type !== 'payment') && (!acct || key)) {
+      const p = await readPayment(id, key || '');
       if (p) await withState((st) => applyPayment(st, env, p));
     }
   } catch (e) { console.error('Webhook MP:', e.message); }
@@ -122,7 +125,9 @@ app.post('/api/webhooks/mp', async (req, res) => {
 // Vuelta del checkout: confirma enseguida sin esperar al webhook.
 app.post('/api/pay/confirm', async (req, res, next) => {
   try {
-    const p = await readPayment(String(req.body?.payment_id || ''));
+    const acct = await withState((st) => mpAcctFor(st, req.body?.kind, req.body?.token), false);
+    const key = acct ? await withState((st) => mpTokenFor(st, acct), false) : '';
+    const p = await readPayment(String(req.body?.payment_id || ''), key || '');
     if (!p || p.kind !== req.body?.kind || p.token !== req.body?.token) return res.json({ ok: false });
     res.json(await withState((st) => applyPayment(st, env, p)));
   } catch (e) { next(e); }
@@ -245,7 +250,7 @@ if (!config.serverless) {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   app.listen(config.port, () => {
     console.log(`Casa Samadhi en ${config.publicUrl} (puerto ${config.port})`);
-    if (config.mp.mock) console.log('· Mercado Pago en modo prueba: falta MP_ACCESS_TOKEN.');
+    if (config.mp.mock) console.log('· MP_SIMULADO=1: los pagos de Mercado Pago son simulados.');
     if (!config.mail.smtpUrl) console.log('· Sin SMTP_URL: los emails quedan registrados en el panel pero no se envían.');
     if (config.ephemeralSecret) console.log('· Falta SESSION_SECRET: las sesiones del panel se cierran al reiniciar.');
   });

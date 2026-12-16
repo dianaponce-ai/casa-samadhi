@@ -118,6 +118,17 @@ const MIGRATIONS = {
     }
   },
   'profesionales-2026-11': (st) => addDefaultPros(st, new Date().toISOString()),
+  'consultas-por-seccion-2026-12': (st) => {
+    const site = st.settings.site;
+    if (!site.headspaConsultas) site.headspaConsultas = SITE.headspaConsultas;
+    if (!site.maniConsultas) site.maniConsultas = SITE.maniConsultas;
+  },
+  // El espacio entre turnos pasó de ser uno general a uno por servicio: el que estaba cargado queda en cada servicio.
+  'espacio-por-servicio-2026-12': (st) => {
+    const g = Math.round(Number(st.settings.booking.gapMinutes) || 0);
+    if (g > 0) for (const s of st.services) if (s.gapMinutes === undefined) s.gapMinutes = g;
+    delete st.settings.booking.gapMinutes;
+  },
   'webmaster-2026-11': (st) => addWebmaster(st, new Date().toISOString()),
   'comision-asesoras-2026-11': (st) => {
     // Las asesoras de la casa cobran el 40% de comisión (si todavía no tenían una cargada).
@@ -254,15 +265,16 @@ function capacityOf(st, resource) { return Math.max(1, Number(st.settings.resour
 export const prosAll = (st) => st.staff.filter((u) => u.role === 'pro');
 export const prosFor = (st, service) => prosAll(st).filter((u) => u.active !== false && (u.services || []).includes(service.id));
 const proName = (st, id) => st.staff.find((u) => u.id === id)?.name || '';
-/** Minutos libres que se dejan entre un turno y el siguiente (Configuración → Turnos). No se aplican dentro de una misma reserva de varios servicios. */
-const gapOf = (st) => Math.min(120, Math.max(0, Math.round(Number(st.settings.booking.gapMinutes) || 0)));
-function proFree(st, nowMs, proId, date, startMin, dur, ignoreId = null, group = null) {
-  const gap = gapOf(st);
-  return !st.bookings.some((b) => {
-    if (b.pro_id !== proId || b.id === ignoreId || !b.start.startsWith(date) || !blocking(b, nowMs)) return false;
-    const g = group && b.group === group ? 0 : gap, from = toMin(b.start.slice(11));
-    return startMin < from + b.duration + g && from < startMin + dur + g;
-  });
+/** Minutos libres que quedan después de un servicio (se cargan en cada servicio). No se aplican dentro de una misma reserva de varios servicios. */
+const gapMin = (s) => Math.min(120, Math.max(0, Math.round(Number(s?.gapMinutes) || 0)));
+const gapAfter = (st, b) => gapMin(st.services.find((s) => s.id === b.service_id));
+/** ¿Un turno de [startMin, startMin+dur) (con `gap` libres después) choca con el turno b, contando el tiempo libre de cada uno? */
+const clashes = (st, b, startMin, dur, gap, group) => {
+  const same = group && b.group === group, from = toMin(b.start.slice(11));
+  return startMin < from + b.duration + (same ? 0 : gapAfter(st, b)) && from < startMin + dur + (same ? 0 : gap);
+};
+function proFree(st, nowMs, proId, date, startMin, dur, ignoreId = null, group = null, gap = 0) {
+  return !st.bookings.some((b) => b.pro_id === proId && b.id !== ignoreId && b.start.startsWith(date) && blocking(b, nowMs) && clashes(st, b, startMin, dur, gap, group));
 }
 // ── Horario de cada asesora ──────────────────────────────
 // Cada asesora sigue el horario de la casa (schedule = null) o tiene el suyo: { 0..6: [{ from, to }] }.
@@ -331,7 +343,7 @@ function pickPro(st, env, service, date, time, { pro = null, ignoreId = null, gr
   const pros = prosFor(st, service);
   if (!pros.length) return null;
   const nowMs = env.now(), t = toMin(time), dur = Math.max(5, Number(service.duration) || 60);
-  const free = pros.filter((p) => (!pro || p.id === Number(pro)) && proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group));
+  const free = pros.filter((p) => (!pro || p.id === Number(pro)) && proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group, gapMin(service)));
   const load = (p) => st.bookings.filter((b) => b.pro_id === p.id && b.start.startsWith(date) && blocking(b, nowMs)).length;
   return free.sort((a, b) => load(a) - load(b))[0] || null;
 }
@@ -348,8 +360,8 @@ export function slotsFor(st, env, service, date, { ignoreId = null, staff = fals
   const dur = Math.max(5, Number(service.duration) || 60);
   const step = Math.max(5, Number(B.slotStep) || 30);
   const cap = capacityOf(st, service.resource);
-  const taken = st.bookings.filter((b) => b.id !== ignoreId && b.resource === service.resource && b.start.startsWith(date) && blocking(b, nowMs))
-    .map((b) => { const g = group && b.group === group ? 0 : gapOf(st); return [toMin(b.start.slice(11)) - g, toMin(b.start.slice(11)) + b.duration + g]; });
+  const gap = gapMin(service);
+  const taken = st.bookings.filter((b) => b.id !== ignoreId && b.resource === service.resource && b.start.startsWith(date) && blocking(b, nowMs));
   const blocks = st.blocks.filter((k) => !k.pro_id && k.date === date && (k.resource === 'all' || k.resource === service.resource))
     .map((k) => [k.from ? toMin(k.from) : 0, k.to ? toMin(k.to) : 24 * 60]);
   const minStart = nowMs + (staff ? 0 : Number(B.minNoticeHours) || 0) * 3600e3;
@@ -363,8 +375,8 @@ export function slotsFor(st, env, service, date, { ignoreId = null, staff = fals
       if (localToMs(s) < minStart) continue;
       const overlaps = (r) => t < r[1] && r[0] < t + dur;
       if (blocks.some(overlaps)) continue;
-      if (taken.filter(overlaps).length >= cap) continue;
-      if (cands && !cands.some((p) => proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group))) continue;
+      if (taken.filter((b) => clashes(st, b, t, dur, gap, group)).length >= cap) continue;
+      if (cands && !cands.some((p) => proWorks(st, p, date, t, dur) && proFree(st, nowMs, p.id, date, t, dur, ignoreId, group, gap))) continue;
       out.push(toHHMM(t));
     }
   }
@@ -389,6 +401,37 @@ export const MAX_WORKS = 24;
 const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: s.price_transfer ?? null, mode: s.mode, image: s.image,
   works: (s.works || []).slice(0, MAX_WORKS_PUBLIC).map((w) => ({ id: w.id, after: w.after, before: w.before || '' })), featured: !!s.featured,
   pros: prosFor(st, s).map((p) => ({ id: p.id, name: p.name })) });
+// ── Cuenta que cobra la seña ─────────────────────────────
+// Cada asesora puede tener su Mercado Pago y su cuenta para transferencias: la seña de un turno suyo va ahí.
+// Si no los tiene cargados (o la reserva tiene servicios con asesoras distintas), cobra la cuenta de la casa.
+const BANK_FIELDS = ['alias', 'cbu', 'holder', 'bank', 'cuit'];
+const hasBank = (x) => !!(x && (x.alias || x.cbu));
+const payeeOf = (st, b) => (b?.payee_id ? st.staff.find((u) => u.id === b.payee_id && u.role === 'pro') || null : null);
+/** Quién cobra la seña de una reserva nueva: la asesora de todos sus servicios, si tiene Mercado Pago o cuenta propia. */
+function payeeFor(st, list) {
+  const ids = [...new Set(list.map((b) => b.pro_id || 0))];
+  const p = ids.length === 1 && ids[0] ? st.staff.find((u) => u.id === ids[0] && u.role === 'pro') : null;
+  return p && (p.mp_token || hasBank(p.bank)) ? p : null;
+}
+/** Token de Mercado Pago para leer un pago: el de la asesora (acct = "pro-ID") o vacío para la casa. */
+export function mpTokenFor(st, acct) {
+  const m = /^pro-(\d+)$/.exec(String(acct || ''));
+  if (!m) return null;
+  return st.staff.find((u) => u.id === Number(m[1]) && u.role === 'pro')?.mp_token || null;
+}
+/** El mismo dato, a partir de la reserva o la gift card (para la vuelta del checkout). */
+export function mpAcctFor(st, kind, token) {
+  const x = (kind === 'gift' ? st.giftcards : st.bookings).find((y) => y.token === String(token || ''));
+  const p = x && payeeOf(st, x);
+  return p?.mp_token ? `pro-${p.id}` : '';
+}
+const mpAccount = (st, b) => { const p = payeeOf(st, b); return p?.mp_token ? { accessToken: p.mp_token, acct: `pro-${p.id}` } : {}; };
+// Mercado Pago se carga en la ficha de cada asesora (no hay cuenta general). En la vista previa los pagos son simulados.
+const mpReady = (st, env, b) => !!env.mock || !!payeeOf(st, b)?.mp_token;
+const anyProMp = (st) => prosAll(st).some((p) => p.active !== false && p.mp_token);
+/** La asesora que cobra las gift cards que se compran en la web (Configuración → Gift cards). */
+const giftPayee = (st) => { const id = st.settings.giftcards.payee_id; return id ? st.staff.find((u) => u.id === id && u.role === 'pro' && u.mp_token) || null : null; };
+const giftOnline = (st, env) => !!env.mock || !!giftPayee(st);
 const transferOn = (P) => !!(P.transferEnabled && (P.alias || P.cbu));
 const mpOn = (P) => P.mpEnabled !== false;
 export function publicSite(st, env) {
@@ -400,8 +443,9 @@ export function publicSite(st, env) {
     services: st.services.filter((s) => s.visible).sort((a, b) => a.position - b.position).map((s) => publicService(st, s)),
     hours: S.hours,
     booking: { depositPercent: S.booking.depositPercent, cancelHours: S.booking.cancelHours, maxDaysAhead: S.booking.maxDaysAhead, holdMinutes: S.booking.holdMinutes,
-      pay: { mp: mpOn(S.pay) || !transferOn(S.pay), transfer: transferOn(S.pay), transferHoldHours: S.pay.transferHoldHours } },
-    giftcards: S.giftcards,
+      pay: { mp: mpOn(S.pay) && (!!env.mock || anyProMp(st)), transfer: transferOn(S.pay) || (!!S.pay.transferEnabled && prosAll(st).some((p) => p.active !== false && hasBank(p.bank))), transferHoldHours: S.pay.transferHoldHours } },
+    // Sin una asesora con Mercado Pago que las cobre, las gift cards no se venden online (se siguen usando al reservar).
+    giftcards: { ...S.giftcards, enabled: !!S.giftcards.enabled && giftOnline(st, env) },
     events: st.events.filter((e) => e.active && e.date >= today).sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from)),
     faq: S.content.faq,
     terms: S.content.terms,
@@ -424,7 +468,10 @@ function groupView(st, b) {
     items: list.map((x) => ({ id: x.id, code: x.code, service_name: x.service_name, start: x.start, duration: x.duration, price: x.price, pro_name: x.pro_name || '', status: x.status, status_label: BOOKING_STATUS[x.status] })),
   };
 }
-function payInfo(st) {
+/** Datos para transferir la seña: los de la asesora que cobra (si los tiene) o los de la casa. */
+function payInfo(st, b = null) {
+  const p = b && payeeOf(st, b);
+  if (p && hasBank(p.bank)) return { ...Object.fromEntries(BANK_FIELDS.map((k) => [k, p.bank[k] || ''])), pro_name: p.name };
   const P = st.settings.pay;
   return { alias: P.alias, cbu: P.cbu, holder: P.holder, bank: P.bank, cuit: P.cuit };
 }
@@ -436,7 +483,7 @@ function publicBooking(st, env, b) {
     items: g.items.map(({ id, ...it }) => ({ ...it, when: longDate(it.start) })),
     whatsapp: serviceWhatsapp(st, st.services.find((s) => s.id === g.service_id)),
     pay_method: g.pay_method || '', pay_method_label: PAY_METHODS[g.pay_method] || '',
-    transfer: g.status === 'pending_transfer' ? { ...payInfo(st), amount: g.deposit_due, notified: !!g.transfer_notified, has_proof: !!b.transfer_proof, can_mp: mpOn(st.settings.pay) } : null,
+    transfer: g.status === 'pending_transfer' ? { ...payInfo(st, b), amount: g.deposit_due, notified: !!g.transfer_notified, has_proof: !!b.transfer_proof, can_mp: mpOn(st.settings.pay) && mpReady(st, env, b) } : null,
     hold_until: g.hold_until, pay_url: g.status === 'pending_payment' ? g.pay_url : null,
     can_cancel: ACTIVE.includes(g.status) && g.status !== 'attention' && localToMs(g.start) - env.now() > st.settings.booking.cancelHours * 3600e3,
     // Cambiar de día u horario: un solo servicio, confirmado y con la anticipación de la política de cancelación.
@@ -459,7 +506,7 @@ async function sendEmail(st, env, template, to, ctx, ref = {}) {
   const svc = ctx.booking && st.services.find((s) => s.id === ctx.booking.service_id);
   const site = svc ? { ...st.settings.site, whatsapp: serviceWhatsapp(st, svc) } : st.settings.site;
   if (ctx.booking?.token && !ctx.cal) ctx = { ...ctx, cal: calendarLinks(st, env, ctx.booking) };
-  let { subject, html } = renderEmail(template, { site, cancelHours: st.settings.booking.cancelHours, home: env.publicUrl + '/', reviewUrl: E.reviewUrl, pay: payInfo(st), ...ctx }, E.custom[template] || {});
+  let { subject, html } = renderEmail(template, { site, cancelHours: st.settings.booking.cancelHours, home: env.publicUrl + '/', reviewUrl: E.reviewUrl, pay: payInfo(st, ctx.booking?.token ? st.bookings.find((x) => x.token === ctx.booking.token) || ctx.booking : null), ...ctx }, E.custom[template] || {});
   if (ref.test) subject = '[Prueba] ' + subject;
   const id = ++st.ids.email;
   const row = { id, at: iso(env), template, to, subject, html, status: 'enviando', ...ref };
@@ -581,8 +628,18 @@ async function createBooking(st, env, body, customer = null) {
   if (gift && giftTotal) { gift.balance -= giftTotal; if (gift.balance <= 0) gift.status = 'used'; gift.history.push({ at: iso(env), amount: -giftTotal, note: `Turno ${made[0].code}` }); }
   const due = sum(made, 'deposit_due');
   const lead = made[0];
+  const payee = payeeFor(st, made);
+  if (payee) for (const b of made) b.payee_id = payee.id;
   if (due > 0) {
-    const method = body.pay_method === 'transfer' && transferOn(P) ? 'transfer' : mpOn(P) || !transferOn(P) ? 'mp' : 'transfer';
+    const canTransfer = !!P.transferEnabled && (hasBank(payee?.bank) || transferOn(P));
+    const canMp = mpOn(P) && mpReady(st, env, lead);
+    const method = body.pay_method === 'transfer' && canTransfer ? 'transfer' : canMp ? 'mp' : canTransfer ? 'transfer' : '';
+    if (!method) {
+      // Nadie puede cobrar esta seña online (la asesora no tiene Mercado Pago ni cuenta, y la casa tampoco): no se reserva.
+      for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
+      if (gift && giftTotal) { gift.balance += giftTotal; if (gift.status === 'used') gift.status = 'active'; gift.history.pop(); }
+      fail(409, 'Por ahora este turno no se puede señar online. Escribinos por WhatsApp y te lo reservamos.');
+    }
     let holdUntil = env.now() + (Number(st.settings.booking.holdMinutes) || 30) * 60e3;
     if (method === 'transfer') {
       // La transferencia tiene que llegar antes del turno: se guarda hasta X horas o hasta 1 hora antes, lo que pase primero.
@@ -595,7 +652,7 @@ async function createBooking(st, env, body, customer = null) {
     }
     for (const b of made) Object.assign(b, { status: method === 'transfer' ? 'pending_transfer' : 'pending_payment', pay_method: method, hold_until: new Date(holdUntil).toISOString() });
     if (method === 'mp') {
-      const url = await env.createPayment({ kind: 'booking', token: lead.token, title: `Seña · ${made.map((b) => b.service_name).join(' + ')} · ${longDate(lead.start)}`, amount: due, email: lead.email, ref: lead.code });
+      const url = await env.createPayment({ kind: 'booking', token: lead.token, title: `Seña · ${made.map((b) => b.service_name).join(' + ')} · ${longDate(lead.start)}`, amount: due, email: lead.email, ref: lead.code, ...mpAccount(st, lead) });
       for (const b of made) b.pay_url = url;
     } else {
       for (const b of made) b.history.push({ at: iso(env), text: `Reservado: seña de ${fmtMoney(due)} por transferencia, a verificar` });
@@ -678,8 +735,12 @@ async function createGift(st, env, body, { staff = null } = {}) {
     created_at: iso(env), paid_at: staff ? iso(env) : null, expires_at: null, pay_url: null, payment_id: null, history: [],
   };
   if (staff) { g.expires_at = new Date(env.now() + G.validityDays * 864e5).toISOString(); g.history.push({ at: iso(env), amount, note: `Emitida en el local por ${staff.name || staff.email}` }); }
+  if (!staff) {
+    if (!giftOnline(st, env)) fail(409, 'Por ahora las gift cards se compran en la casa o por WhatsApp.');
+    const p = giftPayee(st); if (p) g.payee_id = p.id;
+  }
   st.giftcards.push(g);
-  if (!staff) g.pay_url = await env.createPayment({ kind: 'gift', token: g.token, title: `Gift card Casa Samadhi · ${serviceName || fmtMoney(amount)}`, amount, email: g.buyer_email, ref: g.code });
+  if (!staff) g.pay_url = await env.createPayment({ kind: 'gift', token: g.token, title: `Gift card Casa Samadhi · ${serviceName || fmtMoney(amount)}`, amount, email: g.buyer_email, ref: g.code, ...mpAccount(st, g) });
   else if (g.buyer_email) await giftEmails(st, env, g);
   return { gift: publicGift(g), pay_url: g.pay_url };
 }
@@ -827,7 +888,8 @@ const staffView = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role
 const PRO_FIELDS = ['phone', 'dni', 'cuit', 'birthday', 'address', 'alias', 'specialty', 'notes'];
 const proView = (st, u) => ({ id: u.id, name: u.name, email: u.email || '', role: u.role, is_admin: !!u.is_admin, active: u.active !== false, has_access: !!u.password_hash, created_at: u.created_at,
   ...Object.fromEntries(PRO_FIELDS.map((k) => [k, u[k] || ''])), services: u.services || [], pay: { ...payOf(u), label: PAY_TYPES[payOf(u).type] },
-  service_names: (u.services || []).map((id) => st.services.find((s) => s.id === id)?.name).filter(Boolean), color: u.color || '', keep: proKeep(st, u) });
+  service_names: (u.services || []).map((id) => st.services.find((s) => s.id === id)?.name).filter(Boolean), color: u.color || '', keep: proKeep(st, u),
+  has_mp: !!u.mp_token, bank: Object.fromEntries(BANK_FIELDS.map((k) => [k, u.bank?.[k] || ''])) });
 /** Lo que impide borrar a una asesora: turnos por venir y turnos realizados (con comisión). */
 const proKeep = (st, p) => ({ active: st.bookings.filter((b) => b.pro_id === p.id && ACTIVE.includes(b.status)).length, done: st.bookings.filter((b) => b.pro_id === p.id && ['completed', 'no_show'].includes(b.status)).length });
 async function proInput(st, env, body, prev = null) {
@@ -851,6 +913,19 @@ async function proInput(st, env, body, prev = null) {
   }
   if (body.active !== undefined) u.active = !!body.active;
   if (body.is_admin !== undefined) u.is_admin = !!body.is_admin;
+  // Cobro de señas: su Mercado Pago (Access Token de producción) y su cuenta para transferencias.
+  if (body.mp_token !== undefined && String(body.mp_token).trim()) {
+    const t = String(body.mp_token).trim();
+    if (!/^(APP_USR|TEST)-[A-Za-z0-9-]{20,}$/.test(t)) fail(422, 'Revisá el Access Token de Mercado Pago: empieza con APP_USR-.');
+    u.mp_token = t;
+  }
+  if (body.clear_mp) u.mp_token = '';
+  if (body.bank !== undefined) {
+    const k = Object.fromEntries(BANK_FIELDS.map((f) => [f, clean(body.bank?.[f], f === 'holder' || f === 'bank' ? 80 : 40)]));
+    if (k.cbu && !/^\d{22}$/.test(k.cbu.replace(/\D/g, ''))) fail(422, 'El CBU/CVU de la asesora tiene que tener 22 números.');
+    if (k.cbu) k.cbu = k.cbu.replace(/\D/g, '');
+    u.bank = k;
+  }
   if (body.password) {
     if (String(body.password).length < 10) fail(422, 'La contraseña necesita al menos 10 caracteres.');
     if (!u.email) fail(422, 'Para darle acceso al panel necesita un email.');
@@ -866,6 +941,7 @@ function serviceInput(st, body, prev = {}) {
   if (body.resource !== undefined) { if (!st.settings.resources.some((r) => r.key === body.resource)) fail(422, 'Elegí dónde se hace.'); s.resource = body.resource; }
   if (body.mode !== undefined) { if (!['online', 'whatsapp', 'menu'].includes(body.mode)) fail(422, 'Modo inválido.'); s.mode = body.mode; }
   if (body.duration !== undefined) s.duration = Math.max(0, Math.min(480, Math.round(Number(body.duration) || 0)));
+  if (body.gapMinutes !== undefined) s.gapMinutes = gapMin({ gapMinutes: body.gapMinutes });
   if (body.price !== undefined) s.price = body.price === '' || body.price === null ? null : Math.max(0, Math.round(Number(body.price) || 0));
   if (body.price_transfer !== undefined) s.price_transfer = body.price_transfer === '' || body.price_transfer === null ? null : Math.max(0, Math.round(Number(body.price_transfer) || 0)) || null;
   if (body.includes !== undefined) s.includes = (Array.isArray(body.includes) ? body.includes : String(body.includes).split('\n')).map((x) => clean(x, 240)).filter(Boolean).slice(0, 12);
@@ -878,7 +954,10 @@ function serviceInput(st, body, prev = {}) {
   return s;
 }
 const adminBooking = (b) => ({ ...b, status_label: BOOKING_STATUS[b.status], pay_method_label: PAY_METHODS[b.pay_method] || '' });
-const adminBookingFull = (st, b) => ({ ...adminBooking(b), commission: commissionOf(st, b), commission_percent_now: percentOf(st, b), collected: (st.cash?.moves || []).filter((m) => m.booking_id === b.id && m.type === 'in').reduce((a, m) => a + m.amount, 0) });
+/** A quién le llegó (o le llega) la seña, para mostrarlo en el turno del panel. */
+const payeeLabel = (st, b) => { const p = payeeOf(st, b); if (!p) return 'la casa'; const mp = !!p.mp_token, bank = hasBank(p.bank);
+  return b.pay_method === 'mp' ? (mp ? `${p.name} (su Mercado Pago)` : 'la casa (Mercado Pago de la casa)') : b.pay_method === 'transfer' ? (bank ? `${p.name} (su cuenta)` : 'la casa (cuenta de la casa)') : p.name; };
+const adminBookingFull = (st, b) => ({ ...adminBooking(b), payee_label: payeeLabel(st, b), commission: commissionOf(st, b), commission_percent_now: percentOf(st, b), collected: (st.cash?.moves || []).filter((m) => m.booking_id === b.id && m.type === 'in').reduce((a, m) => a + m.amount, 0) });
 /** Lo que ve una asesora de un turno suyo: sin email ni datos de pago de la clienta. */
 const proBooking = (st, b) => ({ id: b.id, code: b.code, start: b.start, duration: b.duration, service_name: b.service_name, resource: b.resource, status: b.status, status_label: BOOKING_STATUS[b.status],
   name: b.name, phone: b.phone, notes: b.notes, price: b.price, commission: commissionOf(st, b), percent: percentOf(st, b), history: b.history, pro_id: b.pro_id, pro_name: b.pro_name });
@@ -902,7 +981,7 @@ function dashboard(st, env) {
     giftBalance: st.giftcards.filter((g) => g.status === 'active').reduce((a, g) => a + g.balance, 0),
     giftActive: st.giftcards.filter((g) => g.status === 'active').length,
     top: Object.entries(st.bookings.filter((b) => b.created_at >= monthAgo && active(b)).reduce((m, b) => ((m[b.service_name] = (m[b.service_name] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 6),
-    mock: !!env.mock,
+    mp_missing: !env.mock && mpOn(st.settings.pay) && !anyProMp(st),
   };
 }
 // ── Clientas (CRM) ───────────────────────────────────────
@@ -1398,9 +1477,9 @@ export async function handle(st, env, req) {
     // Prefiere pagar con Mercado Pago una reserva que estaba por transferencia.
     if (method === 'POST' && seg[2] === 'pay-mp') {
       const list = groupOf(st, b).filter((x) => x.status === 'pending_transfer');
-      if (!list.length || !mpOn(st.settings.pay)) fail(409, 'Esta reserva no se puede pagar con Mercado Pago.');
+      if (!list.length || !mpOn(st.settings.pay) || !mpReady(st, env, list[0])) fail(409, 'Esta reserva no se puede pagar con Mercado Pago.');
       const due = sum(list, 'deposit_due');
-      const url = await env.createPayment({ kind: 'booking', token: list[0].token, title: `Seña · ${list.map((x) => x.service_name).join(' + ')} · ${longDate(list[0].start)}`, amount: due, email: list[0].email, ref: list[0].code });
+      const url = await env.createPayment({ kind: 'booking', token: list[0].token, title: `Seña · ${list.map((x) => x.service_name).join(' + ')} · ${longDate(list[0].start)}`, amount: due, email: list[0].email, ref: list[0].code, ...mpAccount(st, list[0]) });
       const hold = new Date(Math.max(Date.parse(list[0].hold_until), env.now() + (Number(st.settings.booking.holdMinutes) || 30) * 60e3)).toISOString();
       for (const x of list) { Object.assign(x, { status: 'pending_payment', pay_method: 'mp', pay_url: url, hold_until: hold }); x.history.push({ at: iso(env), text: 'Cambió a pagar con Mercado Pago' }); }
       return ok({ booking: publicBooking(st, env, b), pay_url: url });
@@ -1537,7 +1616,7 @@ export async function handle(st, env, req) {
         const pid = Number(body.pro_id) || null;
         const p = pid ? prosAll(st).find((x) => x.id === pid) : null;
         if (pid && !p) fail(422, 'Elegí una asesora.');
-        if (p && !body.force && !proFree(st, env.now(), p.id, b.start.slice(0, 10), toMin(b.start.slice(11)), b.duration, b.id, b.group)) fail(409, `${p.name} ya tiene otro turno a esa hora. Si igual querés asignárselo, marcá "Cargar igual".`, { taken: true });
+        if (p && !body.force && !proFree(st, env.now(), p.id, b.start.slice(0, 10), toMin(b.start.slice(11)), b.duration, b.id, b.group, gapAfter(st, b))) fail(409, `${p.name} ya tiene otro turno a esa hora. Si igual querés asignárselo, marcá "Cargar igual".`, { taken: true });
         const before = b.pro_name || 'nadie';
         b.pro_id = p?.id || null; b.pro_name = p?.name || '';
         if (b.status !== 'completed') b.commission_percent = null;
@@ -1735,7 +1814,7 @@ export async function handle(st, env, req) {
       }
       else if (key === 'booking') {
         const n = (k, min, max) => { if (body[k] !== undefined) S.booking[k] = Math.max(min, Math.min(max, Math.round(Number(body[k]) || 0))); };
-        n('depositPercent', 0, 100); n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('gapMinutes', 0, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
+        n('depositPercent', 0, 100); n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
         if (body.staffEmails !== undefined) S.booking.staffEmails = clean(body.staffEmails, 300);
       } else if (key === 'hours') {
         const h = {};
@@ -1749,6 +1828,11 @@ export async function handle(st, env, req) {
         if (body.enabled !== undefined) S.giftcards.enabled = !!body.enabled;
         if (body.amounts !== undefined) S.giftcards.amounts = (body.amounts || []).map((x) => Math.round(Number(x) || 0)).filter((x) => x > 0).slice(0, 8);
         if (body.min !== undefined) S.giftcards.min = Math.max(0, Math.round(Number(body.min) || 0));
+        if (body.payee_id !== undefined) {
+          const id = Number(body.payee_id) || 0;
+          if (id && !prosAll(st).some((p) => p.id === id && p.mp_token)) fail(422, 'Elegí una asesora que tenga Mercado Pago cargado en su ficha.');
+          S.giftcards.payee_id = id || null;
+        }
         if (body.validityDays !== undefined) S.giftcards.validityDays = Math.max(7, Math.min(730, Math.round(Number(body.validityDays) || 180)));
       } else if (key === 'resources') {
         const list = (body.resources || []).map((r) => ({ key: slugify(r.key || r.name), name: clean(r.name, 60), capacity: Math.max(1, Math.min(20, Math.round(Number(r.capacity) || 1))) })).filter((r) => r.name);
@@ -1879,6 +1963,7 @@ export async function handle(st, env, req) {
       if (before.active !== (u.active !== false)) diff.push(u.active !== false ? 'reactivada' : 'dada de baja');
       if (body.password) diff.push('nueva contraseña');
       if (body.remove_access) diff.push('sin acceso al panel');
+      if (before.has_mp !== !!u.mp_token || JSON.stringify(before.bank) !== JSON.stringify(proView(st, u).bank)) diff.push('cuentas para cobrar señas');
       if (!!before.is_admin !== !!u.is_admin) diff.push(u.is_admin ? 'ahora también es administradora' : 'ya no es administradora');
       if (PRO_FIELDS.some((k) => (before[k] || '') !== (u[k] || '')) || before.email !== (u.email || '')) diff.push('datos personales');
       if (body.name !== undefined) for (const b of st.bookings) if (b.pro_id === u.id) b.pro_name = u.name;
