@@ -713,3 +713,21 @@ test('la web sin JavaScript (Google, revisión de anuncios): links reales de Wha
   assert.ok(html.includes('href="/turnos?seccion=manicuria" data-book-cat="manicuria">Reservar manicuría</a>'));
   assert.ok(!/<button[^>]*data-book[\s>]/.test(html), 'los Reservar son links, no botones');
 });
+
+test('administración borra la cuenta web de una clienta: ya no entra, pero quedan sus turnos y su ficha', async () => {
+  const st = seedState(), env = makeEnv();
+  await handle(st, env, { method: 'POST', path: '/api/account/register', query: {}, body: { name: 'Ana Prueba', email: 'ana@ejemplo.com', phone: '221 555 1234', password: 'claveclave' } });
+  await handle(st, env, { method: 'POST', path: '/api/bookings', query: {}, body: { service_id: 1, date: '2026-11-04', time: '10:00', ...who }, customer: st.customers[0] });
+  const admin = { id: 90, email: 'adm@x.com', name: 'Adm', role: 'admin' }, recep = { id: 91, email: 'r@x.com', name: 'Rec', role: 'staff' };
+  st.staff.push(admin, recep);
+  await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, recep), (e) => e.status === 403);
+  const r = await call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin);
+  assert.equal(r.email, 'ana@ejemplo.com');
+  assert.equal(st.customers.length, 0);
+  await assert.rejects(handle(st, env, { method: 'POST', path: '/api/account/login', query: {}, body: { email: 'ana@ejemplo.com', password: 'claveclave' } }), (e) => e.status === 401);
+  const f = await call(st, env, 'GET', '/api/admin/clients/ficha?key=ana@ejemplo.com', {}, admin);
+  assert.equal(f.client.account, false);
+  assert.equal(f.bookings.length, 1);
+  assert.ok(st.audit.some((a) => a.action.includes('Borró la cuenta web')));
+  await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin), (e) => e.status === 404);
+});

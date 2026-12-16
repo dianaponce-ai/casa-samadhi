@@ -474,6 +474,7 @@ async function viewClient(key) {
           <div class="row"><label class="fl"><span>Fecha</span><input type="date" id="phDate" value="${todayKey()}"></label><label class="fl"><span>Qué se hizo (opcional)</span><input id="phNote" placeholder="Ej.: soft gel nude con glitter"></label></div>
           <p class="err" id="phErr"></p><div class="actions"><button class="btn primary" id="phAdd">Sumar fotos</button></div>
         </div>
+        ${c.account && isAdmin() ? `<div class="card form"><h2>Cuenta en la web</h2><p class="small muted">${esc(c.email)} · desde ${dateOnly(c.account_since)}. Si la borrás, ya no puede entrar a Mi cuenta. Sus turnos, gift cards y esta ficha quedan.</p><div class="actions"><button class="btn danger" id="accDel">Borrar cuenta</button></div></div>` : ''}
         ${d.giftcards.length ? `<div class="card"><h2>Gift cards</h2><table>${d.giftcards.map((g) => `<tr class="click" data-href="giftcard/${g.id}"><td>${esc(g.code)}<div class="small muted">${g.role} · ${dateOnly(g.created_at)}</div></td><td>${esc(g.service_name || fmt(g.amount))}</td><td>${pill(g.status, GSTATUS)}</td><td class="r n">${g.status === 'active' ? fmt(g.balance) : ''}</td></tr>`).join('')}</table></div>` : ''}
       </div>
       <div class="card"><h2>Historial de turnos</h2>${d.bookings.length ? `<table>${d.bookings.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${shortWhen(b.start)}<div class="small muted">${b.start.slice(0, 4)}</div></td><td>${esc(b.service_name)}${b.notes ? `<div class="small muted">“${esc(b.notes)}”</div>` : ''}</td><td>${pill(b.status)}</td><td class="r n">${b.price ? fmt(b.price) : '—'}</td></tr>`).join('')}</table>` : '<p class="muted">Sin turnos.</p>'}</div>
@@ -494,6 +495,7 @@ async function viewClient(key) {
     try { await api('/clients/photos', { method: 'POST', body: { key: c.key, after: await shrinkImage(a), before: b ? await shrinkImage(b) : '', date: $('#phDate').value, note: $('#phNote').value } }); toast('Fotos guardadas'); viewClient(key); }
     catch (err) { $('#phErr').textContent = err.message; e.target.disabled = false; }
   };
+  $('#accDel')?.addEventListener('click', (e) => confirmInline(e.target, '¿Borrar la cuenta web de esta clienta? Ya no va a poder entrar a Mi cuenta.', async () => { try { await api('/clients/account', { method: 'DELETE', body: { key: c.key } }); toast('Cuenta borrada'); } catch (err) { toast(err.message, true); return; } try { await viewClient(key); } catch { navTo('clientas'); } }, 'Sí, borrar'));
   $$('[data-phdel]').forEach((x) => (x.onclick = (ev) => { ev.preventDefault(); confirmInline(x, '¿Borrar estas fotos?', async () => { try { await api('/clients/photos', { method: 'DELETE', body: { key: c.key, id: x.dataset.phdel } }); toast('Fotos borradas'); viewClient(key); } catch (err) { $('#phErr').textContent = err.message; } }, 'Borrar'); }));
 }
 

@@ -988,6 +988,18 @@ function createClient(st, env, body, staff) {
   st.crm[k] = { manual: true, name: clean(body.name, 80), phone, email, address: clean(body.address, 160), birthday: /^\d{4}-\d{2}-\d{2}$/.test(String(body.birthday || '')) ? body.birthday : '', notes: '', preferences: '', tags: [], photos: [], created_at: iso(env), updated_at: iso(env), updated_by: staff?.name || staff?.email || '' };
   return clientDetail(st, env, k);
 }
+/** Borra la cuenta de la web de una clienta (solo administración). Ya no puede entrar a Mi cuenta; sus turnos, gift cards y ficha quedan. */
+function deleteClientAccount(st, env, key) {
+  const k = String(key || '').toLowerCase();
+  const row = clientRows(st, env).find((c) => c.key === k);
+  if (!row) fail(404, 'No encontramos esa clienta.');
+  const emails = new Set([k, String(row.email || '').toLowerCase()].filter(Boolean));
+  const acc = st.customers.find((x) => emails.has(String(x.email || '').toLowerCase()));
+  if (!acc) fail(404, 'Esta clienta no tiene cuenta en la web.');
+  st.customers = st.customers.filter((x) => x !== acc);
+  st.resets.filter((r) => r.email === acc.email).forEach((r) => (r.used = true));
+  return { ok: true, email: acc.email, name: acc.name || row.name };
+}
 export const MAX_CLIENT_PHOTOS = 60;
 /** Fotos de antes y después de una clienta (la de antes es opcional). */
 async function addClientPhoto(st, env, body, staff) {
@@ -1467,6 +1479,7 @@ export async function handle(st, env, req) {
   if (A[0] === 'clients' && method === 'POST' && !A[1]) { const r = createClient(st, env, body, staff); audit(st, env, staff, `Cargó a la clienta ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'POST') { const r = await addClientPhoto(st, env, body, staff); audit(st, env, staff, `Sumó fotos de antes y después a ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'DELETE') { const r = await removeClientPhoto(st, env, body); audit(st, env, staff, `Borró una foto de ${r.client.name}`); return ok(r); }
+  if (A[0] === 'clients' && A[1] === 'account' && method === 'DELETE') { needAdmin(staff); const r = deleteClientAccount(st, env, body.key || q.key); audit(st, env, staff, `Borró la cuenta web de ${r.name} (${r.email})`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'ficha' && method === 'PATCH') { const r = saveClient(st, env, body.key, body, staff); audit(st, env, staff, `Editó la ficha de ${r.client.name}`); return ok(r); }
 
 
