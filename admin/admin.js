@@ -905,7 +905,7 @@ async function viewWithdrawals() {
 
 // ── Configuración ────────────────────────────────────────
 async function viewSettings() {
-  const [{ settings: S }, NF] = await Promise.all([api('/settings'), api('/nifty').catch(() => null)]);
+  const [{ settings: S }, NF, GG] = await Promise.all([api('/settings'), api('/nifty').catch(() => null), api('/google').catch(() => null)]);
   const s = S.site, b = S.booking, g = S.giftcards, p = S.pay || {};
   const inp = (k, label, v, extra = '') => `<label class="fl"><span>${label}</span><input data-k="${k}" value="${esc(v)}" ${extra}></label>`;
   $('#view').innerHTML = `<div class="page-head"><div><h1>Configuración</h1></div><div class="actions"><button class="btn primary" id="setSave">Guardar cambios</button></div></div>
@@ -928,6 +928,17 @@ async function viewSettings() {
         <p class="small">${NF.enabled ? `Enviados: <b>${NF.sent}</b> turnos${NF.last_ok ? ` · último envío ${at(NF.last_ok)}` : ''}${NF.pending ? ` · <b>${NF.pending}</b> por enviar (se mandan cada minuto)` : ' · todo al día'}` : 'Apagada.'}</p>
         ${NF.last_error ? `<p class="err">Último error: ${esc(NF.last_error)}</p>` : ''}<p class="err" id="nfErr"></p>
         <div class="actions"><button class="btn" id="nfTest">Probar conexión</button><button class="btn primary" id="nfSave">Guardar integración</button></div></div>` : ''}
+      ${GG ? `<div class="card form" id="ggCard"><h2>Reseñas de Google</h2>
+        <p class="small muted">Muestra en la web las reseñas de la ficha de Casa Samadhi en Google (las 5 que da Google), con la nota y un botón para dejar una reseña. Se actualizan solas cada 12 horas. Hace falta una clave de Google Cloud con <b>Places API (New)</b> activada.</p>
+        <label class="check"><input type="checkbox" id="ggOn" ${GG.enabled ? 'checked' : ''}> Mostrar las reseñas en la web</label>
+        <label class="fl"><span>Clave de Google (API key)</span><input id="ggKey" type="password" autocomplete="off" placeholder="${GG.has_key ? 'Guardada (escribí una nueva para cambiarla)' : GG.env_key ? 'Cargada en el servidor' : 'AIza…'}"></label>
+        <div class="row"><label class="fl"><span>Buscar la ficha en Google</span><input id="ggQ" value="Casa Samadhi La Plata"></label></div>
+        <div class="actions" style="justify-content:flex-start"><button class="btn" id="ggFind">Buscar</button></div>
+        <div id="ggRes"></div>
+        <label class="fl"><span>Ficha elegida${GG.place_name ? ` · <b>${esc(GG.place_name)}</b>` : ''}</span><input id="ggId" value="${esc(GG.place_id || '')}" placeholder="Place ID (se completa al elegir la ficha)"></label>
+        <p class="small">${GG.count ? `En Google: <b>${String(GG.rating.toFixed(1)).replace('.', ',')} ★</b> con ${GG.count} reseñas · en la web se ven ${GG.shown}${GG.fetched_at ? ` · actualizado ${at(GG.fetched_at)}` : ''}${GG.url ? ` · <a href="${esc(GG.url)}" target="_blank" rel="noopener">ver la ficha</a>` : ''}` : GG.place_id ? 'Todavía no se leyeron las reseñas de esta ficha.' : 'Todavía no se eligió la ficha.'}</p>
+        ${GG.last_error ? `<p class="err">Último error: ${esc(GG.last_error)}</p>` : ''}<p class="err" id="ggErr"></p>
+        <div class="actions"><button class="btn" id="ggRefresh">Actualizar ahora</button><button class="btn primary" id="ggSave">Guardar reseñas</button></div></div>` : ''}
       <div class="card form"><h2>Medios de pago de la seña</h2>
         <label class="check"><input type="checkbox" data-k="pay.mpEnabled" ${p.mpEnabled !== false ? 'checked' : ''}> Mercado Pago (se confirma solo al acreditarse)</label>
         <label class="check"><input type="checkbox" data-k="pay.transferEnabled" ${p.transferEnabled ? 'checked' : ''}> Transferencia bancaria (la confirmás vos desde el turno o el Resumen)</label>
@@ -941,6 +952,26 @@ async function viewSettings() {
   $('#nfSave')?.addEventListener('click', async () => {
     $('#nfErr').textContent = '';
     try { await api('/nifty', { method: 'PUT', body: { enabled: $('#nfOn').checked, url: $('#nfUrl').value, ...($('#nfKey').value ? { secret: $('#nfKey').value } : {}) } }); toast('Integración guardada'); viewSettings(); } catch (e) { $('#nfErr').textContent = e.message; }
+  });
+  let ggName = GG?.place_name || '';
+  $('#ggFind')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; $('#ggErr').textContent = ''; $('#ggRes').innerHTML = '';
+    try {
+      const r = await api('/google/search', { method: 'POST', body: { q: $('#ggQ').value, ...($('#ggKey').value ? { key: $('#ggKey').value } : {}) } });
+      $('#ggRes').innerHTML = r.places.length ? `<table>${r.places.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.address)}${p.count ? ` · ${String(p.rating.toFixed(1)).replace('.', ',')} ★ (${p.count})` : ' · sin reseñas'}</div></td><td class="r"><button class="btn sm" data-ggpick="${esc(p.id)}" data-ggname="${esc(p.name)}">Elegir</button></td></tr>`).join('')}</table>`
+        : '<p class="small muted">Google no encontró ningún lugar con ese nombre. Probá con el nombre exacto de la ficha o con la dirección.</p>';
+      $$('[data-ggpick]').forEach((b) => (b.onclick = () => { $('#ggId').value = b.dataset.ggpick; ggName = b.dataset.ggname; $('#ggRes').innerHTML = `<p class="small">Elegida: <b>${esc(ggName)}</b>. Tocá Guardar reseñas.</p>`; }));
+    } catch (err) { $('#ggErr').textContent = err.message; }
+    e.target.disabled = false;
+  });
+  $('#ggSave')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; $('#ggErr').textContent = '';
+    try { await api('/google', { method: 'PUT', body: { enabled: $('#ggOn').checked, place_id: $('#ggId').value, place_name: ggName, ...($('#ggKey').value ? { key: $('#ggKey').value } : {}) } }); toast('Reseñas guardadas'); viewSettings(); }
+    catch (err) { $('#ggErr').textContent = err.message; e.target.disabled = false; }
+  });
+  $('#ggRefresh')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; $('#ggErr').textContent = '';
+    try { await api('/google/refresh', { method: 'POST', body: {} }); toast('Reseñas actualizadas'); viewSettings(); } catch (err) { $('#ggErr').textContent = err.message; e.target.disabled = false; }
   });
   $('#nfTest')?.addEventListener('click', async (e) => {
     e.target.disabled = true; $('#nfErr').textContent = '';
