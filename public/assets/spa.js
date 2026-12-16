@@ -160,17 +160,15 @@ function renderSections() {
   $('#mapsLink').href = maps;
   $$('.wa-link').forEach((a) => (a.href = wa(S.whatsapp, 'Hola! Tengo una consulta.')));
   $('#waTop').href = wa(S.whatsapp, 'Hola! Quiero hacer una consulta.');
-  for (const a of [$('#storeLink'), $('#storeCard')]) a.href = S.storeUrl || '#';
   $('#footContact').innerHTML = [
     `<li><a href="${maps}" target="_blank" rel="noopener">${esc(S.address)}<br>${esc(S.city)}</a></li>`,
     `<li><a href="${wa(S.whatsapp)}" target="_blank" rel="noopener">WhatsApp · ${esc(S.whatsapp)}</a></li>`,
     `<li><a href="https://instagram.com/${esc(S.instagram)}" target="_blank" rel="noopener">Instagram · @${esc(S.instagram)}</a></li>`,
     S.email ? `<li><a href="mailto:${esc(S.email)}">${esc(S.email)}</a></li>` : '',
-    `<li><a href="${esc(S.storeUrl)}" target="_blank" rel="noopener">Tienda Samadhi Style ↗</a></li>`,
   ].join('');
   $('#mnav').innerHTML = `<div class="caps" style="color:var(--suave)">Menú</div>
     <button data-book>Reservar turno</button><button data-account>Mi cuenta</button><a href="#rituales">Head spa &amp; masajes</a><a href="#manicuria">Manicuría &amp; pedicuría</a><a href="#cafe">Cafetería &amp; eventos</a><a href="#alquiler">Alquiler de la terraza</a><button data-gift>Gift cards</button><a href="#espacio">La casa</a><a href="#visita">Cómo llegar</a>
-    <hr><a class="sm" href="${esc(S.storeUrl)}" target="_blank" rel="noopener">Tienda Samadhi Style ↗</a><a class="sm" href="${wa(S.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a><a class="sm" href="https://instagram.com/${esc(S.instagram)}" target="_blank" rel="noopener">Instagram</a>`;
+    <hr><a class="sm" href="${wa(S.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a><a class="sm" href="https://instagram.com/${esc(S.instagram)}" target="_blank" rel="noopener">Instagram</a>`;
   if (!SITE.giftcards.enabled) { $('#giftcards').hidden = true; $$('[data-gift]').forEach((b) => (b.hidden = true)); }
   const g = SITE.services.find((s) => s.slug === 'ritual-esencial');
   if (g?.price) $('#gcardAmount').textContent = `${g.name} · ${fmt(g.price)}`;

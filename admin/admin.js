@@ -629,7 +629,7 @@ function groupDays(list) {
 }
 const rangeTxt = (g) => `${capF(longDay(g.date))}${g.to_date !== g.date ? ` al ${longDay(g.to_date)}` : ''}`;
 const offForm = (id) => `<div class="off-form"><div class="row"><label class="fl"><span>Desde el día</span><input type="date" id="${id}D" value="${todayKey()}" min="${todayKey()}"></label><label class="fl"><span>Hasta el día (opcional)</span><input type="date" id="${id}T" min="${todayKey()}"></label></div>
-  <div class="row"><label class="fl"><span>¿Todo el día?</span><select id="${id}All"><option value="1">Sí, todo el día</option><option value="0">No, solo un horario</option></select></label><label class="fl" data-hrs hidden><span>De</span><input type="time" id="${id}F"></label><label class="fl" data-hrs hidden><span>A</span><input type="time" id="${id}U"></label></div>`;
+  <div class="row"><label class="fl"><span>¿Todo el día?</span><select id="${id}All"><option value="1">Sí, todo el día</option><option value="0">No, solo un horario</option></select></label><label class="fl" data-hrs hidden><span>De</span><input type="time" id="${id}F"></label><label class="fl" data-hrs hidden><span>A</span><input type="time" id="${id}U"></label></div></div>`;
 const bindOffForm = (box, id) => { box.querySelector(`#${id}All`).onchange = (e) => box.querySelectorAll('[data-hrs]').forEach((x) => (x.hidden = e.target.value === '1')); };
 
 /** Días y horarios de una asesora: lo usa ella ("Mis días y horarios") y administración (en su ficha). */
@@ -703,10 +703,14 @@ async function viewHours() {
         <p class="err" id="hbErr"></p><div class="actions"><button class="btn primary" id="hbAdd">Cerrar esos días</button></div>
         ${bl.blocks.length ? `<table class="offs">${groupDays(bl.blocks).map((g) => `<tr><td>${esc(rangeTxt(g))}<div class="small muted">${g.from ? `de ${hm(g.from)} a ${hm(g.to || '24:00')}` : 'Todo el día'} · ${resName(g.resource)}${g.reason ? ` · ${esc(g.reason)}` : ''}</div></td><td class="r"><button class="btn sm" data-rmb="${g.ids.join(',')}">Quitar</button></td></tr>`).join('')}</table>` : '<p class="muted small">No hay cierres cargados.</p>'}
       </div>
+      ${isAdmin() ? `<div class="card form"><h2>Espacio entre turnos</h2><p class="small muted">Minutos libres que quedan después de cada turno de la misma sala o asesora, para preparar la sala o descansar. En 0 los turnos van pegados. No se aplica entre los servicios de una misma reserva.</p>
+        <div class="row"><label class="fl"><span>Minutos entre turnos</span><input type="number" id="gapMin" min="0" max="120" step="5" value="${Number(S.booking.gapMinutes) || 0}"></label></div>
+        <div class="actions"><button class="btn primary" id="gapSave">Guardar espacio</button></div></div>` : ''}
       ${isAdmin() ? `<div class="card form"><h2>Salas</h2><p class="small muted">Cada servicio se hace en una sala. Si una sala atiende a dos personas a la vez (por ejemplo, dos manicuras), subí la capacidad.</p>
         <div id="resEd">${S.resources.map((r) => `<div class="row" data-res="${esc(r.key)}"><label class="fl"><span>Nombre</span><input value="${esc(r.name)}" data-rn></label><label class="fl"><span>A la vez</span><input type="number" min="1" max="20" value="${r.capacity}" data-rc></label></div>`).join('')}</div>
         <div class="actions"><button class="btn" id="resAdd">+ Sala</button><button class="btn primary" id="resSave">Guardar salas</button></div></div>` : ''}
     </div>`;
+  $('#gapSave')?.addEventListener('click', async () => { try { await api('/settings/booking', { method: 'PUT', body: { gapMinutes: $('#gapMin').value } }); toast('Espacio entre turnos guardado'); } catch (e) { toast(e.message, true); } });
   const HW = $('#houseWeek');
   bindWeek(HW, null); bindOffForm(ROOT.querySelector('#houseOff') || $('#houseOff'), 'hb');
   if (!isAdmin()) HW.querySelectorAll('input, button').forEach((x) => (x.disabled = true));
@@ -909,8 +913,7 @@ async function viewSettings() {
       <div class="card form"><h2>La casa</h2>${inp('site.name', 'Nombre', s.name)}${inp('site.tagline', 'Frase', s.tagline)}${inp('site.announcement', 'Barra de anuncios', s.announcement)}
         <div class="row">${inp('site.address', 'Dirección', s.address)}${inp('site.city', 'Ciudad', s.city)}</div>
         <div class="row">${inp('site.whatsapp', 'WhatsApp de la casa (el único de toda la web)', s.whatsapp)}</div>
-        <div class="row">${inp('site.instagram', 'Instagram', s.instagram)}${inp('site.email', 'Email de contacto', s.email, 'type="email"')}</div>
-        ${inp('site.storeUrl', 'Dirección de la tienda Samadhi Style (botón "Tienda")', s.storeUrl, 'type="url"')}</div>
+        <div class="row">${inp('site.instagram', 'Instagram', s.instagram)}${inp('site.email', 'Email de contacto', s.email, 'type="email"')}</div></div>
       <div class="card form"><h2>Reservas</h2>
         <div class="row">${inp('booking.depositPercent', 'Seña (%)', b.depositPercent, 'type="number" min="0" max="100"')}${inp('booking.minNoticeHours', 'Anticipación mínima (horas)', b.minNoticeHours, 'type="number" min="0"')}${inp('booking.maxDaysAhead', 'Hasta cuántos días adelante', b.maxDaysAhead, 'type="number" min="1"')}</div>
         <div class="row">${inp('booking.slotStep', 'Turnos cada (minutos)', b.slotStep, 'type="number" min="5" step="5"')}${inp('booking.holdMinutes', 'Minutos para pagar la seña', b.holdMinutes, 'type="number" min="10"')}${inp('booking.cancelHours', 'Cancelar online hasta (horas antes)', b.cancelHours, 'type="number" min="0"')}</div>

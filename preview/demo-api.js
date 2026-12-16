@@ -30,14 +30,10 @@ function seedDemo() {
     else st.customers.push({ id: (st.ids.customer = (st.ids.customer || 0) + 1), email: u.email, name: u.name, phone: u.phone, password_hash: 'demo$' + u.password, created_at: new Date(Date.now() - 40 * 864e5).toISOString() });
   }
   st.settings.booking.staffEmails = 'turnos@casasamadhi.demo';
-  // Asesoras: Trinidad (head spa) y Belén (manicuría) ya vienen en los datos iniciales; en la demo, con comisión de ejemplo.
-  const bel = st.staff.find((x) => x.role === 'pro' && x.name === 'Belén');
-  if (bel) Object.assign(bel, { phone: '221 555-4020', pay: { type: 'comision', percent: 40, base: 0 } });
-  // Horarios de ejemplo: Trinidad de martes a sábado; Belén de lunes a viernes y sábados a la mañana.
+  // Horario de ejemplo: Trinidad (head spa, ya viene en los datos iniciales) de martes a sábado.
   const day = (f, t) => [{ from: f, to: t }];
   const tri0 = st.staff.find((x) => x.role === 'pro' && x.name === 'Trinidad');
   if (tri0) tri0.schedule = { 0: [], 1: [], 2: day('10:00', '19:00'), 3: day('10:00', '19:00'), 4: day('10:00', '19:00'), 5: day('10:00', '19:00'), 6: day('10:00', '19:00') };
-  if (bel) bel.schedule = { 0: [], 1: day('10:00', '19:00'), 2: day('10:00', '19:00'), 3: day('10:00', '19:00'), 4: day('10:00', '19:00'), 5: day('10:00', '19:00'), 6: day('10:00', '14:00') };
   st.settings.pay = { ...st.settings.pay, transferEnabled: true, alias: 'ALIAS.DE.PRUEBA', holder: 'Casa Samadhi (datos de prueba)', bank: 'Banco de ejemplo' };
   // Turnos de ejemplo: los últimos 90 días y las próximas dos semanas.
   let seed = 11; const r = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -140,14 +136,14 @@ function seedDemo() {
     const birthday = i % 6 === 0 ? `${1980 + (i % 20)}-${thisMonth}-${String(5 + (i % 20)).padStart(2, '0')}` : bday();
     st.crm[k] = { birthday, address: pick(barrios), tags, preferences: r() < 0.7 ? pick(prefs) : '', notes: pick(notesL), photos: [], updated_at: new Date(Date.now() - (2 + i) * 864e5).toISOString(), updated_by: i % 2 ? 'Recepción (prueba)' : 'Administración (prueba)' };
   });
-  // Fotos de antes y después en las clientas de manicuría (las hace Belén).
+  // Fotos de antes y después en las clientas de manicuría.
   const fotos = { 'esmaltado-semipermanente': ['media/trabajos/semi-verde-oliva.webp', 'media/trabajos/semi-negro-glitter.webp'], 'soft-gel': ['media/trabajos/softgel-rosa-glitter.webp'], dipping: ['media/trabajos/dipping-blanco-lechoso.webp'] };
   const slugOf = Object.fromEntries(st.services.map((x) => [x.id, x.slug]));
   st.bookings.filter((b) => b.status === 'completed' && fotos[slugOf[b.service_id]] && r() < 0.35).slice(-24).forEach((b, i) => {
     const m = st.crm[b.email] || (st.crm[b.email] = { notes: '', preferences: '', birthday: '', tags: [], photos: [] });
     m.photos = m.photos || [];
     if (m.photos.length >= 3) return;
-    m.photos.unshift({ id: 'fdemo' + i, after: pick(fotos[slugOf[b.service_id]]), before: '', note: b.service_name, date: b.start.slice(0, 10), by: b.pro_name || 'Belén', at: new Date(C.localToMs(b.start) + 3600e3).toISOString() });
+    m.photos.unshift({ id: 'fdemo' + i, after: pick(fotos[slugOf[b.service_id]]), before: '', note: b.service_name, date: b.start.slice(0, 10), by: b.pro_name || '', at: new Date(C.localToMs(b.start) + 3600e3).toISOString() });
   });
   // Clientas cargadas a mano (todavía no reservaron).
   [['Marta Quiroga', '221 555-7788', 'marta.quiroga@ejemplo.com', 'City Bell', 'Llamó para consultar por el ritual profundo. Volver a escribirle.'],
@@ -170,8 +166,6 @@ function seedDemo() {
    [20, 'Taller de cerámica', '16:00', '18:30', 25000, 'Modelado a mano y esmaltado. Materiales incluidos.']].forEach(([d, title, from, to, price, description]) => {
     st.events.push({ id: ++st.ids.event, title, date: C.addDays(today, d), from, to, price, description, active: true, image: '' });
   });
-  // Un día libre de ejemplo para Belén.
-  if (bel) { let d = C.addDays(today, 5); while ([0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay())) d = C.addDays(d, 1); st.blocks.push({ id: ++st.ids.block, date: d, from: '', to: '', resource: 'pro', pro_id: bel.id, reason: 'Turno médico' }); }
   // Caja de los últimos 14 días: fondo inicial, cobros de saldos, egresos y cierres (hoy, abierta).
   st.cash = st.cash || { moves: [], closings: [] }; st.ids.cash = st.ids.cash || 0;
   const addMove = (date, type, method, amount, concept, booking_id = null, by = recU.name, hm = '10:00') => st.cash.moves.push({ id: ++st.ids.cash, date, at: new Date(C.localToMs(`${date} ${hm}`)).toISOString(), type, method, amount, concept, booking_id, by });
@@ -205,7 +199,7 @@ function seedDemo() {
   const adm = st.staff.find((u) => u.role === 'admin'), rec = st.staff.find((u) => u.role === 'staff'), ana = pros[0];
   const log = (u, h, action) => st.audit.push({ id: (st.ids.audit = (st.ids.audit || 0) + 1), at: new Date(Date.now() - h * 3600e3).toISOString(), user_id: u.id, user: u.name, role: u.role, action });
   log(adm, 240, 'Editó la asesora Trinidad · Solo comisión 40%');
-  log(adm, 239, 'Editó la asesora Belén · Solo comisión 40%');
+  log(adm, 239, 'Editó la asesora Trinidad · Solo comisión 40%');
   log(adm, 200, 'Cambió la configuración: medios de pago');
   log(rec, 50, 'Cargó el turno de un llamado por WhatsApp');
   log(ana, 30, 'Ingresó al panel');

@@ -43,9 +43,6 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 .tools { display: flex; justify-content: flex-end; gap: 18px; align-items: center; }
 .icon-btn { display: inline-flex; align-items: center; gap: 8px; padding: 4px; }
 .icon-btn svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.1; }
-.store-link { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; letter-spacing: .28em; text-transform: uppercase; text-decoration: none; border: 1px solid var(--linea); border-radius: 999px; padding: 7px 12px 7px 14px; transition: border-color .25s; }
-.store-link:hover { border-color: var(--tinta); }
-.store-link svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.3; }
 
 /* ── Botones ──────────────────────────────────── */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 15px 30px; border: 1px solid currentColor; font-size: 11px; letter-spacing: .3em; text-transform: uppercase; text-decoration: none; transition: background .25s, color .25s, border-color .25s; }
@@ -254,7 +251,7 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 
 /* ── Visita ───────────────────────────────────── */
 .visit { background: var(--negro); color: var(--marfil); }
-.visit-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 60px; padding-block: 100px; align-items: center; }
+.visit-grid { display: grid; grid-template-columns: 1fr; gap: 60px; padding-block: 100px; align-items: center; }
 .visit .it { font-size: 24px; margin: 8px 0 26px; opacity: .85; }
 .hours { display: grid; grid-template-columns: auto 1fr; gap: 6px 26px; margin: 0 0 30px; font-size: 14px; max-width: 360px; }
 .hours dt { opacity: .7; }
@@ -264,11 +261,6 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 .visit .btn:hover { background: var(--marfil); color: var(--tinta); border-color: var(--marfil); }
 .visit .btn.solid { background: var(--marfil); color: var(--tinta); border-color: var(--marfil); }
 .visit .btn.solid:hover { background: var(--arena); border-color: var(--arena); }
-.store-card { display: grid; gap: 10px; padding: 36px; border: 1px solid rgba(244,239,230,.3); text-decoration: none; transition: border-color .3s, background .3s; }
-.store-card:hover { border-color: var(--marfil); background: rgba(244,239,230,.05); }
-.store-card .t { font-family: var(--display); font-size: 44px; line-height: 1; }
-.store-card .d { font-family: var(--serif); font-style: italic; font-size: 20px; opacity: .85; }
-.store-card .go { font-size: 11px; letter-spacing: .3em; text-transform: uppercase; margin-top: 10px; }
 
 /* ── Pie ──────────────────────────────────────── */
 footer { border-top: 1px solid var(--linea); background: var(--papel); }
@@ -424,7 +416,6 @@ form.bk { display: grid; gap: 14px; padding-top: 6px; }
   .faq-head { position: static; }
   .qa-a { padding-right: 0; }
   .visit-grid { padding-block: 70px; }
-  .store-card { padding: 26px; }
   .row2 { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {

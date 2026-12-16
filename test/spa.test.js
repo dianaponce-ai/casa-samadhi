@@ -304,20 +304,20 @@ test('migración de rituales y terraza: precios nuevos, sin coworking ni salón 
   assert.ok(!JSON.stringify(site).toLowerCase().includes('coworking'));
 });
 
-test('asesoras de la casa: Trinidad en head spa y Belén en manicuría, también en estados guardados', async () => {
+test('asesoras de la casa: Trinidad en head spa, también en estados guardados; manicuría sin asesora queda sin asignar', async () => {
   const st = seedState(), env = makeEnv();
   const pro = (n) => st.staff.find((u) => u.role === 'pro' && u.name === n);
   const ids = (cat) => st.services.filter((s) => s.category === cat && s.mode !== 'menu').map((s) => s.id).sort();
   assert.deepEqual([...pro('Trinidad').services].sort(), ids('rituales'));
-  assert.deepEqual([...pro('Belén').services].sort(), ids('manicuria'));
+  assert.equal(pro('Belén'), undefined);
   // La reserva se asigna sola a quien corresponde.
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: st.services.find((s) => s.slug === 'dipping').id, date: '2026-11-04', time: '10:00', ...who });
-  assert.equal(st.bookings.find((b) => b.token === r.booking.token).pro_name, 'Belén');
+  assert.equal(st.bookings.find((b) => b.token === r.booking.token).pro_id, null);
   // Estado guardado sin asesoras: la migración las suma una sola vez.
   const old = bare(); old.meta.migrations = old.meta.migrations.filter((k) => k !== 'profesionales-2026-11');
   await call(old, env, 'GET', '/api/site');
   await call(old, env, 'GET', '/api/site');
-  assert.equal(old.staff.filter((u) => u.role === 'pro').length, 2);
+  assert.equal(old.staff.filter((u) => u.role === 'pro').length, 1);
   assert.ok(old.staff.find((u) => u.name === 'Trinidad').services.length === 2);
 });
 
@@ -506,17 +506,15 @@ test('caja: facturación del día, cobro del saldo, egresos y cierre de caja', a
   assert.ok(g.billing.length === 14 && g.billing[0].income === 60000);
 });
 
-test('Trinidad y Belén con 40% de comisión, también en estados guardados', async () => {
+test('Trinidad con 40% de comisión, también en estados guardados', async () => {
   const pct = (st, n) => st.staff.find((u) => u.name === n).pay.percent;
   const st = seedState();
   assert.equal(pct(st, 'Trinidad'), 40);
-  assert.equal(pct(st, 'Belén'), 40);
   const old = seedState(), env = makeEnv();
   for (const u of old.staff.filter((x) => x.role === 'pro')) u.pay = { type: 'comision', percent: 0, base: 0 };
   old.meta.migrations = old.meta.migrations.filter((k) => k !== 'comision-asesoras-2026-11');
   await call(old, env, 'GET', '/api/site');
   assert.equal(pct(old, 'Trinidad'), 40);
-  assert.equal(pct(old, 'Belén'), 40);
 });
 
 test('ganancias y pérdidas: mes a mes con turnos, clientas, ingresos, egresos y comisiones', async () => {
@@ -660,13 +658,12 @@ test('cancelar con aviso (y mensaje) o sin aviso; eliminar turnos; en Nifty qued
 test('borrar asesoras: con turnos por venir o realizados no; con solo cancelados sí (y su usuario)', async () => {
   const st = seedState(), env = makeEnv();
   const admin = { id: 900, email: 'adm@ejemplo.com', name: 'Adm', role: 'admin', password_hash: 'x$x' }; st.staff.push(admin);
-  const tri = st.staff.find((u) => u.name === 'Trinidad'), bel = st.staff.find((u) => u.name === 'Belén');
+  const tri = st.staff.find((u) => u.name === 'Trinidad');
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who });
   assert.equal(st.bookings[0].pro_id, tri.id);
   await assert.rejects(call(st, env, 'DELETE', `/api/admin/pros/${tri.id}`, undefined, admin), (e) => e.status === 409 && /por venir/.test(e.message));
   await call(st, env, 'POST', `/api/bookings/${r.booking.token}/cancel`, {});
   await call(st, env, 'DELETE', `/api/admin/pros/${tri.id}`, undefined, admin);
-  await call(st, env, 'DELETE', `/api/admin/pros/${bel.id}`, undefined, admin);
   assert.ok(!st.staff.some((u) => u.role === 'pro'));
   assert.equal(st.bookings[0].pro_id, null);
   assert.equal(st.bookings[0].pro_name, 'Trinidad'); // en el historial sigue figurando
