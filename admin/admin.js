@@ -5,8 +5,9 @@ const ROOT = EMBED?.root || document;
 const $ = (s, el = ROOT) => el.querySelector(s);
 const $$ = (s, el = ROOT) => [...el.querySelectorAll(s)];
 let ME = { role: 'admin' };
-const isAdmin = () => ME.role === 'admin' || ME.role === 'webmaster'; // web master: los mismos permisos que administración
-const isPro = () => ME.role === 'pro';
+// Web master: los mismos permisos que administración. Una asesora que también es administradora ve el panel completo.
+const isAdmin = () => ME.role === 'admin' || ME.role === 'webmaster' || (ME.role === 'pro' && !!ME.is_admin);
+const isPro = () => ME.role === 'pro' && !ME.is_admin;
 let embedHash = 'agenda';
 const currentHash = () => (EMBED ? embedHash : location.hash.slice(1));
 const navTo = (h) => { if (EMBED) { embedHash = h; route(); } else location.hash = h; };
@@ -1017,7 +1018,7 @@ async function viewPros(editId = null) {
       <div class="card kpi"><div class="l">Proyectado del mes</div><div class="v">${fmt(tot.projected)}</div><div class="l">con los turnos que faltan</div></div>
     </div>
     ${r.pros.length ? `<div class="card tablewrap"><table><tr><th>Asesora</th><th>Servicios</th><th>Forma de pago</th><th class="r">Realizados</th><th class="r">Comisión ganada</th><th class="r">A cobrar</th><th class="r">Por venir</th></tr>
-      ${[...act, ...off].map((p) => `<tr class="click" data-href="asesora/${p.id}"><td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill s-cancelled">De baja</span>'}${p.has_access ? '' : ' <span class="pill" title="No tiene usuario para entrar al panel">Sin acceso</span>'}${p.email ? '' : ' <span class="pill s-attention" title="Cargale un correo para que le lleguen sus turnos">Sin correo: no recibe avisos</span>'}<div class="small muted">${esc(p.specialty || p.phone || p.email)}</div></td>
+      ${[...act, ...off].map((p) => `<tr class="click" data-href="asesora/${p.id}"><td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill s-cancelled">De baja</span>'}${p.is_admin ? ' <span class="pill" title="También es administradora">Administradora</span>' : ''}${p.has_access ? '' : ' <span class="pill" title="No tiene usuario para entrar al panel">Sin acceso</span>'}${p.email ? '' : ' <span class="pill s-attention" title="Cargale un correo para que le lleguen sus turnos">Sin correo: no recibe avisos</span>'}<div class="small muted">${esc(p.specialty || p.phone || p.email)}</div></td>
         <td class="small">${esc(p.service_names.join(', ') || '—')}</td><td class="small">${esc(payText(p.pay))}</td><td class="r n">${p.month.done}</td><td class="r n">${fmt(p.month.earned)}</td><td class="r n"><b>${fmt(p.month.total)}</b></td><td class="r n">${p.month.next ? `${fmt(p.month.upcoming)}<div class="small muted">${p.month.next} turno${p.month.next === 1 ? '' : 's'}</div>` : '—'}</td></tr>`).join('')}</table></div>`
       : '<div class="empty card">Todavía no cargaste asesoras. Cuando las cargues con sus servicios, cada turno queda asignado a quien lo atiende y se calcula su comisión.</div>'}`;
   $$('[data-m]').forEach((b) => (b.onclick = () => { prosMonth = b.dataset.m; viewPros(); }));
@@ -1043,6 +1044,8 @@ function proForm(box, p, meta) {
         <p class="small muted">A su correo le llega cada turno suyo que se confirma ("Tenés un turno nuevo", con su comisión) y cada uno que se cancela. Con contraseña, además entra en /admin y ve solo sus turnos, los servicios que hace y sus comisiones.</p>
         <div class="row">${inp('email', 'Correo (avisos de turnos y usuario)', 'email', 'autocomplete="off"')}<label class="fl"><span>${v.has_access ? 'Nueva contraseña (opcional)' : 'Contraseña (10+ caracteres)'}</span><input id="pf_password" type="password" autocomplete="new-password" placeholder="${v.has_access ? 'Dejala vacía para no cambiarla' : 'Vacía = sin acceso por ahora'}"></label></div>
         ${v.has_access ? '<label class="check"><input type="checkbox" id="pf_noaccess"> Quitarle el acceso al panel</label>' : ''}
+        <label class="check"><input type="checkbox" id="pf_admin" ${v.is_admin ? 'checked' : ''}> También es administradora</label>
+        <p class="small muted" style="margin-top:-6px">Con su contraseña entra al panel completo, como Administración. Sigue atendiendo sus turnos y cobrando su comisión.</p>
         ${p ? `<label class="check"><input type="checkbox" id="pf_active" ${v.active ? 'checked' : ''}> Activa (si la das de baja no se le asignan turnos nuevos ni puede entrar)</label>` : ''}
       </div>
       <div class="form"><h3 class="h3">Servicios que hace</h3>
@@ -1075,6 +1078,7 @@ function proForm(box, p, meta) {
     if ($('#pf_password').value) body.password = $('#pf_password').value;
     if ($('#pf_noaccess')?.checked) body.remove_access = true;
     if ($('#pf_active')) body.active = $('#pf_active').checked;
+    body.is_admin = $('#pf_admin').checked;
     e.target.disabled = true;
     try {
       const r = p ? await api('/pros/' + p.id, { method: 'PATCH', body }) : await api('/pros', { method: 'POST', body });

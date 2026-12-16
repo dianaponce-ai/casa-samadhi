@@ -191,7 +191,8 @@ export function serviceWhatsapp(st) {
 export const COLLECTIONS = ['settings', 'services', 'bookings', 'giftcards', 'blocks', 'events', 'withdrawals', 'emails', 'staff', 'payments', 'ids', 'meta', 'customers', 'resets', 'crm', 'audit', 'cash', 'integrations'];
 export const ROLES = { webmaster: 'Web master', admin: 'Administración', staff: 'Recepción', pro: 'Asesora de belleza' };
 /** Administración y web master tienen los mismos permisos en el panel. */
-export const isAdminRole = (u) => u?.role === 'admin' || u?.role === 'webmaster';
+// Una asesora también puede ser administradora (is_admin): ve y maneja todo el panel, y sigue atendiendo turnos y cobrando comisión.
+export const isAdminRole = (u) => u?.role === 'admin' || u?.role === 'webmaster' || (u?.role === 'pro' && !!u.is_admin);
 export const BOOKING_STATUS = { pending_payment: 'Esperando seña', pending_transfer: 'Esperando transferencia', confirmed: 'Confirmado', completed: 'Realizado', cancelled: 'Cancelado', no_show: 'No vino', expired: 'Seña vencida', attention: 'Revisar' };
 export const PAY_METHODS = { mp: 'Mercado Pago', transfer: 'Transferencia', local: 'En la casa', gift: 'Gift card', none: 'Sin seña' };
 export const PAY_TYPES = { comision: 'Solo comisión', basico_comision: 'Básico + comisión' };
@@ -821,9 +822,10 @@ const auditView = (a) => ({ ...a, role_label: ROLES[a.role] || '' });
 
 // ── Panel: helpers ───────────────────────────────────────
 const needAdmin = (staff) => { if (!isAdminRole(staff)) fail(403, 'Esta sección es solo para administración.'); };
-const staffView = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, role_label: ROLES[u.role], created_at: u.created_at, has_password: !!u.password_hash });
+const roleLabel = (u) => (u.role === 'pro' && u.is_admin ? `${ROLES.pro} · ${ROLES.admin}` : ROLES[u.role]);
+const staffView = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, is_admin: u.role === 'pro' && !!u.is_admin, role_label: roleLabel(u), created_at: u.created_at, has_password: !!u.password_hash });
 const PRO_FIELDS = ['phone', 'dni', 'cuit', 'birthday', 'address', 'alias', 'specialty', 'notes'];
-const proView = (st, u) => ({ id: u.id, name: u.name, email: u.email || '', role: u.role, active: u.active !== false, has_access: !!u.password_hash, created_at: u.created_at,
+const proView = (st, u) => ({ id: u.id, name: u.name, email: u.email || '', role: u.role, is_admin: !!u.is_admin, active: u.active !== false, has_access: !!u.password_hash, created_at: u.created_at,
   ...Object.fromEntries(PRO_FIELDS.map((k) => [k, u[k] || ''])), services: u.services || [], pay: { ...payOf(u), label: PAY_TYPES[payOf(u).type] },
   service_names: (u.services || []).map((id) => st.services.find((s) => s.id === id)?.name).filter(Boolean), color: u.color || '', keep: proKeep(st, u) });
 /** Lo que impide borrar a una asesora: turnos por venir y turnos realizados (con comisión). */
@@ -848,6 +850,7 @@ async function proInput(st, env, body, prev = null) {
     u.pay = { type, percent, base };
   }
   if (body.active !== undefined) u.active = !!body.active;
+  if (body.is_admin !== undefined) u.is_admin = !!body.is_admin;
   if (body.password) {
     if (String(body.password).length < 10) fail(422, 'La contraseña necesita al menos 10 caracteres.');
     if (!u.email) fail(422, 'Para darle acceso al panel necesita un email.');
@@ -1449,7 +1452,8 @@ export async function handle(st, env, req) {
   if (!staff || staff.active === false || (staff.role === 'pro' && !staff.password_hash)) fail(401, 'Tu sesión venció. Volvé a entrar.');
   if (method === 'GET' && A[0] === 'me') return ok({ me: staffView(staff) });
   // Las asesoras solo ven sus turnos, sus servicios y sus comisiones.
-  if (staff.role === 'pro') return ok(await proRoute(st, env, method, A, q, body, staff));
+  // (salvo la que también es administradora: esa ve todo).
+  if (staff.role === 'pro' && !staff.is_admin) return ok(await proRoute(st, env, method, A, q, body, staff));
   const who = staff.name || staff.email;
   if (method === 'GET' && A[0] === 'dashboard') return ok(dashboard(st, env));
 
@@ -1855,7 +1859,7 @@ export async function handle(st, env, req) {
       const u = await proInput(st, env, body);
       u.id = ++st.ids.staff; u.created_at = iso(env); u.role = 'pro';
       st.staff.push(u);
-      audit(st, env, staff, `Creó la asesora ${u.name} · ${PAY_TYPES[u.pay.type]} ${u.pay.percent}%${u.pay.base ? ` + básico ${fmtMoney(u.pay.base)}` : ''}${u.password_hash ? ' · con acceso al panel' : ''}`, { pro_id: u.id });
+      audit(st, env, staff, `Creó la asesora ${u.name} · ${PAY_TYPES[u.pay.type]} ${u.pay.percent}%${u.pay.base ? ` + básico ${fmtMoney(u.pay.base)}` : ''}${u.password_hash ? ' · con acceso al panel' : ''}${u.is_admin ? ' · también administradora' : ''}`, { pro_id: u.id });
       return ok({ pro: proView(st, u) });
     }
     const i = st.staff.findIndex((u) => u.id === Number(A[1]) && u.role === 'pro');
@@ -1875,6 +1879,7 @@ export async function handle(st, env, req) {
       if (before.active !== (u.active !== false)) diff.push(u.active !== false ? 'reactivada' : 'dada de baja');
       if (body.password) diff.push('nueva contraseña');
       if (body.remove_access) diff.push('sin acceso al panel');
+      if (!!before.is_admin !== !!u.is_admin) diff.push(u.is_admin ? 'ahora también es administradora' : 'ya no es administradora');
       if (PRO_FIELDS.some((k) => (before[k] || '') !== (u[k] || '')) || before.email !== (u.email || '')) diff.push('datos personales');
       if (body.name !== undefined) for (const b of st.bookings) if (b.pro_id === u.id) b.pro_name = u.name;
       audit(st, env, staff, `Editó a ${u.name}${diff.length ? ': ' + diff.join(' · ') : ''}`, { pro_id: u.id });
@@ -1900,7 +1905,7 @@ export async function handle(st, env, req) {
     if (Number(q.user)) list = list.filter((a) => a.user_id === Number(q.user));
     if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((a) => `${a.user} ${a.action}`.toLowerCase().includes(t)); }
     if (isDate(q.from)) list = list.filter((a) => a.at.slice(0, 10) >= q.from);
-    return ok({ audit: list.slice(0, 500).map(auditView), users: st.staff.map((u) => ({ id: u.id, name: u.name || u.email, role_label: ROLES[u.role] })) });
+    return ok({ audit: list.slice(0, 500).map(auditView), users: st.staff.map((u) => ({ id: u.id, name: u.name || u.email, role_label: roleLabel(u) })) });
   }
   fail(404, 'No existe esa ruta.');
 }
