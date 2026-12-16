@@ -876,3 +876,16 @@ test('cobro de señas por asesora: su Mercado Pago y su cuenta; sin cuenta propi
   assert.equal(pays.at(-1).kind, 'gift');
   assert.equal(pays.at(-1).acct, `pro-${tri.id}`);
 });
+
+test('Google Analytics y Tag Manager: se cargan en Configuración y la web recibe solo los IDs', async () => {
+  const st = seedState(), env = makeEnv();
+  const adm = { id: 900, email: 'adm@x.com', name: 'Adm', role: 'admin' };
+  assert.deepEqual((await call(st, env, 'GET', '/api/site')).tracking, { ga4: '', gtm: '' });
+  await call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: 'g-ab12cd34ef', gtm: '<!-- Google Tag Manager --><script>(function(w,d,s,l,i){})(window,document,"script","dataLayer","GTM-K9X2LMP");</script>' }, adm);
+  assert.deepEqual((await call(st, env, 'GET', '/api/site')).tracking, { ga4: 'G-AB12CD34EF', gtm: 'GTM-K9X2LMP' });
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: 'UA-12345-1' }, adm), (e) => e.status === 422);
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/tracking', { gtm: 'hola' }, adm), (e) => e.status === 422);
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: '' }, { id: 1, email: 'r@x.com', role: 'staff' }), (e) => e.status === 403);
+  await call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: '', gtm: '' }, adm);
+  assert.deepEqual((await call(st, env, 'GET', '/api/site')).tracking, { ga4: '', gtm: '' });
+});
