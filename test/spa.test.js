@@ -889,3 +889,29 @@ test('Google Analytics y Tag Manager: se cargan en Configuración y la web recib
   await call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: '', gtm: '' }, adm);
   assert.deepEqual((await call(st, env, 'GET', '/api/site')).tracking, { ga4: '', gtm: '' });
 });
+
+test('sumar como asesora a alguien de Administración: mismo usuario, queda asesora y administradora', async () => {
+  const st = seedState(), env = makeEnv();
+  const web = { id: 900, email: 'web@x.com', name: 'Web', role: 'webmaster', password_hash: 'x$x' }; st.staff.push(web);
+  const belu = { id: 901, email: 'belen@ejemplo.com', name: 'Belén', role: 'admin', password_hash: 'x$clave12345' }; st.staff.push(belu);
+  const recep = { id: 902, email: 'r@x.com', name: 'Rec', role: 'staff', password_hash: 'x$x' }; st.staff.push(recep);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/902/make-pro', {}, web), (e) => e.status === 409);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, recep), (e) => e.status === 403);
+  const r = await call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, web);
+  assert.equal(r.user.role, 'pro');
+  assert.equal(r.user.is_admin, true);
+  assert.equal(r.user.role_label, 'Asesora de belleza · Administración');
+  const u = st.staff.find((x) => x.id === 901);
+  assert.equal(u.password_hash, 'x$clave12345'); // misma contraseña
+  assert.ok(st.audit.some((a) => a.action.includes('como asesora')));
+  // Aparece en Asesoras y sigue viendo todo el panel.
+  assert.ok((await call(st, env, 'GET', '/api/admin/pros', {}, web)).pros.some((p) => p.id === 901 && p.is_admin));
+  assert.ok((await call(st, env, 'GET', '/api/admin/settings', {}, u)).settings);
+  // Se le asignan servicios y le tocan turnos.
+  const mani = st.services.find((s) => s.slug === 'dipping');
+  await call(st, env, 'PATCH', '/api/admin/pros/901', { services: [mani.id], pay: { type: 'comision', percent: 40 } }, web);
+  await call(st, env, 'POST', '/api/bookings', { service_id: mani.id, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(st.bookings.at(-1).pro_id, 901);
+  // No se repite.
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, web), (e) => e.status === 409);
+});

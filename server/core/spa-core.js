@@ -1908,7 +1908,7 @@ export async function handle(st, env, req) {
     // Se pueden crear usuarios con cualquiera de los roles; solo un web master crea (o quita) otro web master.
     const creatable = { ...(staff.role === 'webmaster' ? { webmaster: ROLES.webmaster } : {}), admin: ROLES.admin, staff: ROLES.staff, pro: ROLES.pro };
     if (method === 'GET') return ok({ users: st.staff.filter((u) => u.role !== 'pro' || u.password_hash).map(staffView), roles: creatable });
-    if (method === 'POST') {
+    if (method === 'POST' && !A[1]) {
       const email = String(body.email || '').toLowerCase().trim();
       if (!isEmail(email)) fail(422, 'Revisá el email.');
       if (String(body.password || '').length < 10) fail(422, 'La contraseña necesita al menos 10 caracteres.');
@@ -1919,6 +1919,18 @@ export async function handle(st, env, req) {
       if (u.role === 'pro') Object.assign(u, { active: true, specialty: clean(body.specialty, 80), services: [], pay: { type: 'comision', percent: 0, base: 0 } });
       st.staff.push(u);
       audit(st, env, staff, `Creó el usuario ${u.email} (${ROLES[u.role]})`);
+      return ok({ user: staffView(u) });
+    }
+    // Sumar como asesora a alguien de Administración: mismo usuario, contraseña e historial; queda asesora y administradora.
+    if (method === 'POST' && A[1] && A[2] === 'make-pro') {
+      const u = st.staff.find((x) => x.id === Number(A[1]));
+      if (!u) fail(404, 'No encontramos ese usuario.');
+      if (u.role !== 'admin') fail(409, u.role === 'pro' ? 'Ya es asesora: se maneja en Asesoras de belleza.' : 'Solo se puede sumar como asesora a alguien de Administración.');
+      const name = clean(body.name, 80) || u.name || u.email.split('@')[0];
+      if (name.length < 2) fail(422, 'Escribí el nombre de la asesora.');
+      if (prosAll(st).some((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase())) fail(409, `Ya hay una asesora que se llama ${name}. Si es la misma persona, borrá una de las dos fichas o cambiale el nombre.`);
+      Object.assign(u, { role: 'pro', is_admin: true, name, active: true, specialty: clean(body.specialty, 80), services: [], pay: { type: 'comision', percent: 0, base: 0 } });
+      audit(st, env, staff, `Sumó a ${name} (${u.email}) como asesora; sigue siendo administradora`, { pro_id: u.id });
       return ok({ user: staffView(u) });
     }
     if (method === 'DELETE') {
