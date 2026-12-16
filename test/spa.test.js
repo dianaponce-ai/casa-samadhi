@@ -889,3 +889,60 @@ test('Google Analytics y Tag Manager: se cargan en Configuración y la web recib
   await call(st, env, 'PUT', '/api/admin/settings/tracking', { ga4: '', gtm: '' }, adm);
   assert.deepEqual((await call(st, env, 'GET', '/api/site')).tracking, { ga4: '', gtm: '' });
 });
+
+test('sumar como asesora a alguien de Administración: mismo usuario, queda asesora y administradora', async () => {
+  const st = seedState(), env = makeEnv();
+  const web = { id: 900, email: 'web@x.com', name: 'Web', role: 'webmaster', password_hash: 'x$x' }; st.staff.push(web);
+  const belu = { id: 901, email: 'belen@ejemplo.com', name: 'Belén', role: 'admin', password_hash: 'x$clave12345' }; st.staff.push(belu);
+  const recep = { id: 902, email: 'r@x.com', name: 'Rec', role: 'staff', password_hash: 'x$x' }; st.staff.push(recep);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/902/make-pro', {}, web), (e) => e.status === 409);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, recep), (e) => e.status === 403);
+  const r = await call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, web);
+  assert.equal(r.user.role, 'pro');
+  assert.equal(r.user.is_admin, true);
+  assert.equal(r.user.role_label, 'Asesora de belleza · Administración');
+  const u = st.staff.find((x) => x.id === 901);
+  assert.equal(u.password_hash, 'x$clave12345'); // misma contraseña
+  assert.ok(st.audit.some((a) => a.action.includes('como asesora')));
+  // Aparece en Asesoras y sigue viendo todo el panel.
+  assert.ok((await call(st, env, 'GET', '/api/admin/pros', {}, web)).pros.some((p) => p.id === 901 && p.is_admin));
+  assert.ok((await call(st, env, 'GET', '/api/admin/settings', {}, u)).settings);
+  // Se le asignan servicios y le tocan turnos.
+  const mani = st.services.find((s) => s.slug === 'dipping');
+  await call(st, env, 'PATCH', '/api/admin/pros/901', { services: [mani.id], pay: { type: 'comision', percent: 40 } }, web);
+  await call(st, env, 'POST', '/api/bookings', { service_id: mani.id, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(st.bookings.at(-1).pro_id, 901);
+  // No se repite.
+  await assert.rejects(call(st, env, 'POST', '/api/admin/users/901/make-pro', {}, web), (e) => e.status === 409);
+});
+
+test('días extra de una asesora: un sábado puntual o intercalado, dentro del horario de la casa', async () => {
+  const st = seedState(), env = makeEnv(); // martes 3/11/2026
+  const adm = { id: 900, email: 'adm@x.com', name: 'Adm', role: 'admin' };
+  const tri = st.staff.find((u) => u.name === 'Trinidad');
+  const lv = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, d >= 1 && d <= 5 ? [{ from: '10:00', to: '19:00' }] : []]));
+  await call(st, env, 'PUT', `/api/admin/pros/${tri.id}/schedule`, { follows: false, week: lv }, adm);
+  const sat = (d) => slotsFor(st, env, st.services[0], d);
+  assert.deepEqual(sat('2026-11-07'), []); // no viene los sábados
+  // Sábados intercalados (cada 2 semanas) hasta el 5/12, de 10 a 14.
+  const r = await call(st, env, 'POST', `/api/admin/pros/${tri.id}/schedule/extra`, { date: '2026-11-07', every: 2, until: '2026-12-05', from: '10:00', to: '14:00' }, adm);
+  assert.deepEqual(r.extra.map((x) => x.date), ['2026-11-07', '2026-11-21', '2026-12-05']);
+  assert.equal(sat('2026-11-07')[0], '10:00');
+  assert.equal(sat('2026-11-07').at(-1), '13:00'); // el ritual dura 1 h y ese día se va a las 14
+  assert.deepEqual(sat('2026-11-14'), []);
+  assert.ok(sat('2026-11-21').length);
+  // Un sábado suelto sin horario: viene en el horario de la casa.
+  await call(st, env, 'POST', `/api/admin/pros/${tri.id}/schedule/extra`, { date: '2026-11-28' }, adm);
+  assert.equal(sat('2026-11-28').at(-1), '18:00');
+  // El domingo la casa está cerrada; un horario fuera del de la casa tampoco.
+  await assert.rejects(call(st, env, 'POST', `/api/admin/pros/${tri.id}/schedule/extra`, { date: '2026-11-08' }, adm), (e) => e.status === 422);
+  await assert.rejects(call(st, env, 'POST', `/api/admin/pros/${tri.id}/schedule/extra`, { date: '2026-11-14', from: '08:00', to: '12:00' }, adm), (e) => e.status === 422);
+  // La reserva de ese sábado queda con ella.
+  await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-07', time: '11:00', ...who });
+  assert.equal(st.bookings.at(-1).pro_id, tri.id);
+  // Si se quita el día, el turno aparece como para reprogramar.
+  const id = st.staff.find((u) => u.id === tri.id).extra.find((x) => x.date === '2026-11-07').id;
+  const after = await call(st, env, 'DELETE', `/api/admin/pros/${tri.id}/schedule/extra/${id}`, undefined, adm);
+  assert.equal(after.conflicts.length, 1);
+  assert.ok(st.audit.some((a) => a.action.includes('días extra')));
+});

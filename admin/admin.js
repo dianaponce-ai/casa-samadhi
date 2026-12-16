@@ -646,6 +646,16 @@ async function renderSchedule(box, base, { self }) {
       <div class="actions"><button class="btn primary" id="schSave">Guardar horario</button></div>
       <div id="schConf">${conflictsHtml(r.conflicts, self)}</div>
     </div>
+    <div class="card form" id="schExtra"><h2>${self ? 'Días extra que vengo' : 'Días extra'}</h2>
+      <p class="small muted">Fechas puntuales en las que ${self ? 'venís' : 'viene'} aunque ese día de la semana no ${self ? 'vengas' : 'venga'}: por ejemplo, un sábado cada tanto. Siempre que la casa esté abierta ese día.</p>
+      <div class="row"><label class="fl"><span>Día</span><input type="date" id="exD" value="${todayKey()}" min="${todayKey()}"></label>
+        <label class="fl"><span>Se repite</span><select id="exEvery"><option value="0">Solo ese día</option><option value="1">Todas las semanas</option><option value="2">Cada 2 semanas (intercalado)</option><option value="3">Cada 3 semanas</option><option value="4">Cada 4 semanas</option></select></label>
+        <label class="fl" id="exUntilBox" hidden><span>Hasta</span><input type="date" id="exUntil" min="${todayKey()}"></label></div>
+      <div class="row"><label class="fl"><span>De (opcional)</span><input type="time" id="exF"></label><label class="fl"><span>A (opcional)</span><input type="time" id="exU"></label></div>
+      <p class="small muted" style="margin-top:-6px">Sin horario, ${self ? 'venís' : 'viene'} en el horario de la casa de ese día.</p>
+      <p class="err" id="exErr"></p><div class="actions"><button class="btn primary" id="exAdd">Sumar ${self ? 'día' : 'día extra'}</button></div>
+      ${r.extra?.length ? `<table class="offs">${r.extra.map((x) => `<tr><td>${esc(capF(longDay(x.date)))}<div class="small muted">${x.from ? `de ${hm(x.from)} a ${hm(x.to)}` : 'Horario de la casa'}${x.note ? ` · ${esc(x.note)}` : ''}</div></td><td class="r"><button class="btn sm" data-exrm="${x.id}">Quitar</button></td></tr>`).join('')}</table>` : `<p class="small muted">${self ? 'No cargaste' : 'No tiene'} días extra.</p>`}
+    </div>
     <div class="card form" id="schOff"><h2>${self ? 'Mis días libres' : 'Días libres y ausencias'}</h2>
       <p class="small muted">Vacaciones, un turno médico, un trámite… ${who} no ${self ? 'aparecés' : 'aparece'} en el turnero esos días u horas.</p>
       ${offForm('to')}
@@ -668,6 +678,15 @@ async function renderSchedule(box, base, { self }) {
     try { after(await api(base + '/timeoff', { method: 'POST', body: { date: box.querySelector('#toD').value, to_date: box.querySelector('#toT').value, from: all ? '' : box.querySelector('#toF').value, to: all ? '' : box.querySelector('#toU').value, reason: box.querySelector('#toR').value } }), 'Listo, quedó marcado'); }
     catch (err) { box.querySelector('#toErr').textContent = err.message; e.target.disabled = false; }
   };
+  box.querySelector('#exEvery').onchange = (e) => { box.querySelector('#exUntilBox').hidden = e.target.value === '0'; };
+  box.querySelector('#exAdd').onclick = async (e) => {
+    box.querySelector('#exErr').textContent = ''; e.target.disabled = true;
+    const every = box.querySelector('#exEvery').value;
+    if (every !== '0' && !box.querySelector('#exUntil').value) { box.querySelector('#exErr').textContent = 'Elegí hasta cuándo se repite.'; e.target.disabled = false; return; }
+    try { after(await api(base + '/extra', { method: 'POST', body: { date: box.querySelector('#exD').value, every, until: box.querySelector('#exUntil').value, from: box.querySelector('#exF').value, to: box.querySelector('#exU').value } }), 'Listo, quedó sumado'); }
+    catch (err) { box.querySelector('#exErr').textContent = err.message; e.target.disabled = false; }
+  };
+  box.querySelectorAll('[data-exrm]').forEach((b) => (b.onclick = async () => { try { after(await api(`${base}/extra/${b.dataset.exrm}`, { method: 'DELETE' }), 'Quitado'); } catch (err) { toast(err.message, true); } }));
   box.querySelectorAll('[data-offrm]').forEach((b) => (b.onclick = async () => { try { after(await api(`${base}/timeoff/${b.dataset.offrm}`, { method: 'DELETE' }), 'Quitado'); } catch (err) { toast(err.message, true); } }));
 }
 function conflictsHtml(list, self) {
@@ -993,10 +1012,13 @@ async function viewSettings() {
 async function viewUsers() {
   const r = await api('/users');
   $('#view').innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><div class="sub">Quién entra al panel. <b>Web master</b> y <b>Administración</b> ven todo; <b>Recepción</b> ve turnos, agenda, clientas, servicios, horarios, gift cards y eventos; cada <b>Asesora de belleza</b> ve solo sus turnos, sus clientas y sus comisiones. Podés crear todos los usuarios que necesites de cada rol.</div></div></div>
-    <div class="grid g2"><div class="card"><table>${r.users.map((u) => `<tr><td>${esc(u.name || '—')}<div class="small muted">${esc(u.email)}${u.has_password === false ? ' · sin contraseña todavía' : ''}</div></td><td>${esc(u.role_label)}</td><td class="r">${u.id === ME.id ? '<span class="muted small">Vos</span>' : u.role === 'pro' ? '<a class="small" href="#asesoras">Ver en Asesoras</a>' : `<button class="btn sm danger" data-rmu="${u.id}">Eliminar</button>`}</td></tr>`).join('')}</table></div>
+    <div class="grid g2"><div class="card"><table>${r.users.map((u) => `<tr><td>${esc(u.name || '—')}<div class="small muted">${esc(u.email)}${u.has_password === false ? ' · sin contraseña todavía' : ''}</div></td><td>${esc(u.role_label)}</td><td class="r">${u.id === ME.id && u.role !== 'admin' ? '<span class="muted small">Vos</span>' : u.id === ME.id ? `<span class="muted small">Vos</span> <button class="btn sm" data-mkpro="${u.id}">Sumarme como asesora</button>` : u.role === 'pro' ? `<a class="small" href="#asesora/${u.id}">Ver en Asesoras</a>` : `${u.role === 'admin' ? `<button class="btn sm" data-mkpro="${u.id}">Sumarla como asesora</button> ` : ''}<button class="btn sm danger" data-rmu="${u.id}">Eliminar</button>`}</td></tr>`).join('')}</table></div>
       <div class="card form"><h2>Nuevo usuario</h2><label class="fl"><span>Nombre</span><input id="uN"></label><label class="fl"><span>Email</span><input id="uE" type="email"></label><label class="fl"><span>Contraseña (10+ caracteres)</span><input id="uP" type="password" autocomplete="new-password"></label>
         <label class="fl"><span>Rol</span><select id="uR">${Object.entries(r.roles).map(([k, l]) => `<option value="${k}" ${k === 'staff' ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="help">Si es Asesora de belleza, después asignale sus servicios en Asesoras de belleza.</span></label><p class="err" id="uErr"></p><div class="actions"><button class="btn primary" id="uAdd">Crear usuario</button></div></div></div>`;
   $('#uAdd').onclick = async () => { try { const x = await api('/users', { method: 'POST', body: { name: $('#uN').value, email: $('#uE').value, password: $('#uP').value, role: $('#uR').value } }); toast('Usuario creado'); if (x.user.role === 'pro') navTo('asesora/' + x.user.id); else viewUsers(); } catch (e) { $('#uErr').textContent = e.message; } };
+  $$('[data-mkpro]').forEach((b) => (b.onclick = (e) => confirmInline(e.target, 'Va a quedar como asesora y administradora, con el mismo usuario y contraseña. Después elegís sus servicios y su comisión en su ficha.', async () => {
+    try { const r = await api('/users/' + b.dataset.mkpro + '/make-pro', { method: 'POST', body: {} }); toast('Ahora también es asesora'); if (r.user.id === ME.id) ME = r.user; navTo('asesora/' + r.user.id); } catch (err) { toast(err.message, true); }
+  }, 'Sí, sumarla')));
   $$('[data-rmu]').forEach((b) => (b.onclick = (e) => confirmInline(e.target, '¿Eliminar este usuario? Ya no va a poder entrar al panel.', async () => { try { await api('/users/' + b.dataset.rmu, { method: 'DELETE' }); toast('Usuario eliminado'); viewUsers(); } catch (err) { toast(err.message, true); } }, 'Sí, eliminar')));
 }
 
