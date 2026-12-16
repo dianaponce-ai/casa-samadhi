@@ -10,7 +10,7 @@ import { config, ROOT } from './lib/config.js';
 import { state, withState, kind, init } from './lib/store.js';
 import { sendEmail } from './lib/mail.js';
 import { createPayment, readPayment } from './integrations/mercadopago.js';
-import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone } from './core/spa-core.js';
+import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone } from './core/spa-core.js';
 
 // ── Contraseñas y sesiones ───────────────────────────────
 export function hashPassword(pw) {
@@ -49,7 +49,27 @@ export const env = {
   saveImage,
   deleteImage,
   niftySend,
+  google: { details: googleDetails, search: googleSearch },
+  googleKey: process.env.GOOGLE_PLACES_API_KEY || '',
 };
+
+// Google (Places API, la versión nueva): datos y reseñas de la ficha, y búsqueda para elegirla en el panel.
+async function googleCall(url, key, fieldMask, init = {}) {
+  try {
+    const r = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': fieldMask, ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) });
+    const d = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, d } : { ok: false, error: `HTTP ${r.status}${d.error?.message ? ' · ' + d.error.message : ''}` };
+  } catch (e) { return { ok: false, error: e.name === 'TimeoutError' ? 'no respondió a tiempo' : e.message }; }
+}
+async function googleDetails(placeId, key) {
+  const r = await googleCall(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=es&regionCode=AR`, key, 'id,displayName,formattedAddress,rating,userRatingCount,googleMapsUri,reviews');
+  return r.ok ? { ok: true, place: r.d } : r;
+}
+async function googleSearch(q, key) {
+  const r = await googleCall('https://places.googleapis.com/v1/places:searchText', key, 'places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount',
+    { method: 'POST', body: JSON.stringify({ textQuery: q, languageCode: 'es', regionCode: 'AR' }) });
+  return r.ok ? { ok: true, places: r.d.places || [] } : r;
+}
 
 // Nifty: envío firmado (sha256 HMAC del cuerpo con la clave del cliente).
 async function niftySend(url, secret, body) {
@@ -195,6 +215,14 @@ async function sendNifty() {
   await withState((st) => niftyDone(st, env, job, res));
   return res.ok ? job.sent.length : 0;
 }
+// Reseñas de Google: se piden fuera del bloqueo, cada 12 horas como mucho.
+async function refreshGoogle(force = false) {
+  const job = await withState((st) => googleJob(st, env, force), false);
+  if (!job) return false;
+  const res = await googleDetails(job.place_id, job.key);
+  await withState((st) => googleDone(st, env, job, res));
+  return res.ok;
+}
 // Tareas: libera reservas sin seña, manda recordatorios, vence gift cards.
 // Con Postgres se hace con el bloqueo de la base (otra copia del servidor puede estar haciendo lo mismo).
 const runTick = () => withState((st) => tick(st, env).then((changed) => ({ save: changed })), kind === 'pg');
@@ -205,11 +233,13 @@ export async function maintain(force = false) {
   if (force || Date.now() - lastTick > 60e3) { lastTick = Date.now(); await runTick(); out.tareas = true; }
   if (force) out.nifty = await sendNifty();
   else await sendNifty();
+  out.google = await refreshGoogle().catch((e) => (console.error('Google:', e.message), false));
   return out;
 }
 if (!config.serverless) {
   setInterval(() => sendNifty().catch((e) => console.error('Nifty:', e.message)), 60e3).unref();
   setInterval(() => runTick().catch((e) => console.error('Tareas:', e.message)), 60e3).unref();
+  setInterval(() => refreshGoogle().catch((e) => console.error('Google:', e.message)), 10 * 60e3).unref();
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {

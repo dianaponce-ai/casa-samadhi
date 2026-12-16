@@ -25,6 +25,7 @@ function ensure(st) {
   st.cash = st.cash || { moves: [], closings: [] };
   st.ids.cash = st.ids.cash || 0;
   st.integrations = st.integrations || {};
+  st.integrations.google = { enabled: false, place_id: '', place_name: '', key: '', data: null, fetched_at: '', tried_at: '', last_error: '', ...(st.integrations.google || {}) };
   st.integrations.nifty = { enabled: false, url: '', secret: '', sent: 0, last_ok: '', last_error: '', fails: 0, retry_at: 0, ...(st.integrations.nifty || {}) };
   st.settings.pay = { ...structuredClone(PAYMENTS), ...(st.settings.pay || {}) };
   migrate(st);
@@ -403,6 +404,7 @@ export function publicSite(st, env) {
     events: st.events.filter((e) => e.active && e.date >= today).sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from)),
     faq: S.content.faq,
     terms: S.content.terms,
+    reviews: googlePublic(st),
     mock: !!env.mock,
   };
 }
@@ -1246,6 +1248,92 @@ async function niftyRoute(st, env, method, A, body, staff) {
   fail(404, 'No existe esa ruta.');
 }
 
+// ── Reseñas de Google ────────────────────────────────────
+// Se leen de la ficha de Google (Places API) con la clave que se carga en el panel, y se guardan:
+// la web las muestra desde acá y se actualizan cada 12 horas (fuera del bloqueo, como Nifty).
+const GOOGLE_TTL = 12 * 3600e3, GOOGLE_RETRY = 3600e3;
+const googleKey = (st, env) => st.integrations.google.key || env.googleKey || '';
+const googleOn = (st, env) => { const G = st.integrations.google; return !!(G.enabled && G.place_id && googleKey(st, env)); };
+/** Lo que hay que pedirle a Google, o null si está al día (o apagado). */
+export function googleJob(st, env, force = false) {
+  ensure(st);
+  const G = st.integrations.google;
+  if (!googleOn(st, env) || !env.google) return null;
+  const last = Date.parse(G.tried_at || '') || 0;
+  if (!force && env.now() - last < (G.last_error ? GOOGLE_RETRY : GOOGLE_TTL)) return null;
+  return { place_id: G.place_id, key: googleKey(st, env) };
+}
+/** Anota lo que respondió Google: `res` es { ok, place } o { ok: false, error }. */
+export function googleDone(st, env, job, res) {
+  ensure(st);
+  const G = st.integrations.google;
+  G.tried_at = iso(env);
+  if (!res.ok) { G.last_error = res.error || 'Google no respondió'; return; }
+  const p = res.place || {};
+  G.last_error = ''; G.fetched_at = iso(env);
+  if (p.displayName?.text) G.place_name = p.displayName.text;
+  G.data = {
+    name: p.displayName?.text || G.place_name || '', address: p.formattedAddress || '',
+    rating: Number(p.rating) || 0, count: Number(p.userRatingCount) || 0, url: p.googleMapsUri || '',
+    reviews: (p.reviews || []).map((r) => ({
+      author: r.authorAttribution?.displayName || 'Usuario de Google', author_url: r.authorAttribution?.uri || '', photo: r.authorAttribution?.photoUri || '',
+      rating: Number(r.rating) || 0, text: clean(r.text?.text || r.originalText?.text || '', 1500), when: r.relativePublishTimeDescription || '', at: r.publishTime || '', url: r.googleMapsUri || '',
+    })).filter((r) => r.rating),
+  };
+}
+/** Lo que ve la web: nada si está apagado o la ficha todavía no tiene reseñas. */
+function googlePublic(st) {
+  const G = st.integrations?.google, d = G?.data;
+  if (!G?.enabled || !G.place_id || !d || !d.count) return null;
+  return { rating: d.rating, count: d.count, url: d.url, write_url: `https://search.google.com/local/writereview?placeid=${encodeURIComponent(G.place_id)}`,
+    reviews: d.reviews.filter((r) => r.text).slice(0, 5) };
+}
+function googleView(st, env) {
+  const G = st.integrations.google;
+  return { enabled: !!G.enabled, place_id: G.place_id, place_name: G.place_name, has_key: !!G.key, env_key: !G.key && !!env.googleKey,
+    rating: G.data?.rating || 0, count: G.data?.count || 0, shown: googlePublic(st)?.reviews.length || 0, url: G.data?.url || '',
+    fetched_at: G.fetched_at, last_error: G.last_error, can_fetch: !!env.google };
+}
+async function googleRoute(st, env, method, A, body, staff) {
+  needAdmin(staff);
+  const G = st.integrations.google;
+  if (method === 'GET') return googleView(st, env);
+  if (method === 'PUT') {
+    if (body.key !== undefined && String(body.key).trim()) { const k = String(body.key).trim(); if (!/^[A-Za-z0-9_-]{30,60}$/.test(k)) fail(422, 'Revisá la clave: es la de Google Cloud (empieza con AIza).'); G.key = k; }
+    if (body.clear_key) G.key = '';
+    if (body.place_id !== undefined) {
+      const id = String(body.place_id || '').trim();
+      if (id && !/^[A-Za-z0-9_-]{10,300}$/.test(id)) fail(422, 'Revisá el identificador de la ficha (Place ID).');
+      if (id !== G.place_id) Object.assign(G, { place_id: id, place_name: clean(body.place_name, 120), data: null, fetched_at: '', tried_at: '', last_error: '' });
+    }
+    if (body.enabled !== undefined) G.enabled = !!body.enabled;
+    if (G.enabled && (!G.place_id || !googleKey(st, env))) fail(422, 'Para mostrarlas cargá la clave de Google y elegí la ficha de Casa Samadhi.');
+    audit(st, env, staff, `Cambió las reseñas de Google (${G.enabled ? 'se muestran' : 'apagadas'})`);
+    if (G.enabled && !G.data && env.google) { const job = googleJob(st, env, true); if (job) googleDone(st, env, job, await env.google.details(job.place_id, job.key)); }
+    return googleView(st, env);
+  }
+  if (method === 'POST' && A[1] === 'search') {
+    const q = clean(body.q, 120);
+    if (q.length < 3) fail(422, 'Escribí el nombre del lugar (por ejemplo, Casa Samadhi La Plata).');
+    if (body.key && String(body.key).trim()) G.key = String(body.key).trim();
+    if (!googleKey(st, env)) fail(422, 'Primero cargá la clave de Google.');
+    if (!env.google) fail(501, 'En la vista previa no se consulta a Google.');
+    const r = await env.google.search(q, googleKey(st, env));
+    if (!r.ok) fail(502, `Google respondió: ${r.error}`);
+    return { places: (r.places || []).slice(0, 8).map((p) => ({ id: p.id, name: p.displayName?.text || '', address: p.formattedAddress || '', rating: Number(p.rating) || 0, count: Number(p.userRatingCount) || 0 })) };
+  }
+  if (method === 'POST' && A[1] === 'refresh') {
+    if (!G.place_id || !googleKey(st, env)) fail(422, 'Cargá la clave y elegí la ficha primero.');
+    if (!env.google) fail(501, 'En la vista previa no se consulta a Google.');
+    const job = googleJob(st, env, true) || { place_id: G.place_id, key: googleKey(st, env) };
+    const res = await env.google.details(job.place_id, job.key);
+    googleDone(st, env, job, res);
+    if (!res.ok) fail(502, `Google respondió: ${res.error}`);
+    return googleView(st, env);
+  }
+  fail(404, 'No existe esa ruta.');
+}
+
 // ── Router ───────────────────────────────────────────────
 /**
  * req: { method, path, query, body, staff } · devuelve { status, body, session? }
@@ -1481,6 +1569,7 @@ export async function handle(st, env, req) {
   if (A[0] === 'clients' && A[1] === 'ficha' && method === 'GET') return ok(clientDetail(st, env, q.key));
   if (A[0] === 'cash') return ok(await cashRoute(st, env, method, A, q, body, staff));
   if (A[0] === 'nifty') return ok(await niftyRoute(st, env, method, A, body, staff));
+  if (A[0] === 'google') return ok(await googleRoute(st, env, method, A, body, staff));
   if (A[0] === 'pnl' && method === 'GET') { needAdmin(staff); return ok(profitAndLoss(st, env, Math.min(36, Math.max(1, Number(q.months) || 12)))); }
   if (A[0] === 'clients' && method === 'POST' && !A[1]) { const r = createClient(st, env, body, staff); audit(st, env, staff, `Cargó a la clienta ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'POST') { const r = await addClientPhoto(st, env, body, staff); audit(st, env, staff, `Sumó fotos de antes y después a ${r.client.name}`); return ok(r); }

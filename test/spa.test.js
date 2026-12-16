@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seedState, handle, tick, slotsFor, ApiError } from '../server/core/spa-core.js';
+import { seedState, handle, tick, slotsFor, ApiError, googleJob, googleDone } from '../server/core/spa-core.js';
 
 // Reloj fijo: martes 3 de noviembre de 2026, 9:00 en Argentina (12:00 UTC)
 function makeEnv(start = Date.UTC(2026, 10, 3, 12, 0)) {
@@ -749,4 +749,49 @@ test('espacio entre turnos: deja libres esos minutos antes y después, salvo den
   await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '12:30', ...who, email: 'otra@ejemplo.com' }), (e) => e.status === 409);
   await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 999 }, adm);
   assert.equal(st.settings.booking.gapMinutes, 120);
+});
+
+test('reseñas de Google: se eligen en el panel, se leen de la ficha y la web muestra las que tienen texto', async () => {
+  const st = seedState(), env = makeEnv();
+  const adm = { id: 99, email: 'adm@x.com', name: 'Adm', role: 'admin' }, recep = { id: 98, email: 'r@x.com', name: 'R', role: 'staff' };
+  const calls = [];
+  const place = { id: 'ChIJcasa123456', displayName: { text: 'Casa Samadhi' }, formattedAddress: 'Calle 47 679, La Plata', rating: 4.8, userRatingCount: 37, googleMapsUri: 'https://maps.google.com/?cid=1',
+    reviews: [
+      { rating: 5, text: { text: 'Hermoso lugar, el head spa es increíble.' }, relativePublishTimeDescription: 'hace 2 semanas', authorAttribution: { displayName: 'Lucía F.', uri: 'https://www.google.com/maps/contrib/1' } },
+      { rating: 4, relativePublishTimeDescription: 'hace un mes', authorAttribution: { displayName: 'Sin texto' } },
+    ] };
+  env.google = {
+    search: async (q, key) => (calls.push(['search', q, key]), { ok: true, places: [place] }),
+    details: async (id, key) => (calls.push(['details', id, key]), { ok: true, place }),
+  };
+  const key = 'AIzaSyD-ejemploDeClave1234567890abcdef';
+  assert.equal((await call(st, env, 'GET', '/api/site')).reviews, null);
+  await assert.rejects(call(st, env, 'GET', '/api/admin/google', {}, recep), (e) => e.status === 403);
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/google', { enabled: true }, adm), (e) => e.status === 422);
+  const found = await call(st, env, 'POST', '/api/admin/google/search', { q: 'Casa Samadhi La Plata', key }, adm);
+  assert.equal(found.places[0].id, 'ChIJcasa123456');
+  const v = await call(st, env, 'PUT', '/api/admin/google', { enabled: true, place_id: found.places[0].id, place_name: 'Casa Samadhi', key }, adm);
+  assert.equal(v.count, 37);
+  assert.equal(v.has_key, true);
+  assert.ok(!JSON.stringify(v).includes(key)); // la clave no vuelve al panel
+  const site = await call(st, env, 'GET', '/api/site');
+  assert.equal(site.reviews.rating, 4.8);
+  assert.equal(site.reviews.reviews.length, 1); // la que no tiene texto no se muestra
+  assert.equal(site.reviews.reviews[0].author, 'Lucía F.');
+  assert.ok(site.reviews.write_url.includes('ChIJcasa123456'));
+  assert.ok(!JSON.stringify(site).includes(key));
+  // Se vuelve a pedir a las 12 horas; si falla, se reintenta en una hora y se siguen mostrando las últimas.
+  assert.equal(googleJob(st, env), null);
+  env.advance(12 * 3600e3 + 1);
+  const job = googleJob(st, env);
+  assert.equal(job.place_id, 'ChIJcasa123456');
+  googleDone(st, env, job, { ok: false, error: 'HTTP 403' });
+  assert.equal((await call(st, env, 'GET', '/api/admin/google', {}, adm)).last_error, 'HTTP 403');
+  assert.equal((await call(st, env, 'GET', '/api/site')).reviews.count, 37);
+  assert.equal(googleJob(st, env), null);
+  env.advance(3600e3 + 1);
+  assert.ok(googleJob(st, env));
+  // Apagadas, la web no las muestra.
+  await call(st, env, 'PUT', '/api/admin/google', { enabled: false }, adm);
+  assert.equal((await call(st, env, 'GET', '/api/site')).reviews, null);
 });
