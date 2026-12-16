@@ -254,7 +254,7 @@ async function viewDashboard() {
   attention = d.attention.length + (d.transfers?.length || 0); renderNav('resumen');
   $('#view').innerHTML = `
     <div class="page-head"><div><h1>Resumen</h1><div class="sub">${esc(capF(longDay(d.today)))}</div></div><div class="actions"><a class="btn primary" href="#agenda">Ver la agenda</a></div></div>
-    ${d.mock ? '<div class="notice">Mercado Pago está en <b>modo prueba</b>: las señas y las gift cards se pagan con un pago simulado. Cargá MP_ACCESS_TOKEN para cobrar de verdad.</div>' : ''}
+    ${d.mp_missing ? '<div class="notice">Ninguna asesora tiene <b>Mercado Pago</b> cargado: las señas solo se pueden pagar por transferencia. Cargalo en Asesoras de belleza → la ficha → Cobro de señas.</div>' : ''}
     ${d.transfers?.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--warn)"><h2>Transferencias por verificar</h2><table>${d.transfers.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)} · ${shortWhen(b.start)}</td><td class="r n">${fmt(b.deposit_due)}</td><td>${b.transfer_notified ? '<span class="pill s-confirmed">Avisó que transfirió</span>' : '<span class="pill s-pending_transfer">Sin aviso</span>'}</td></tr>`).join('')}</table><p class="small muted" style="margin-top:8px">Abrí cada una para confirmarla cuando veas la plata en la cuenta.</p></div>` : ''}
     ${d.attention.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--bad)"><h2>Para revisar</h2><table>${d.attention.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)} · ${shortWhen(b.start)}</td><td>${b.status === 'attention' ? 'Pagó la seña fuera de término y el horario estaba ocupado' : `Cancelado con seña de ${fmt(b.deposit_paid)}: devolver o pasar a otra fecha`}</td></tr>`).join('')}</table></div>` : ''}
     <div class="grid g4">
@@ -342,7 +342,7 @@ async function viewBooking(id) {
       <div class="card form"><h2>${esc(b.service_name)}</h2>
         ${group.length > 1 ? `<p class="small muted">Reservado junto con: ${group.filter((x) => x.id !== b.id).map((x) => `<a href="#turno/${x.id}">${esc(x.code)} · ${esc(x.service_name)} ${x.start.slice(11)} h</a>`).join(' · ')}</p>` : ''}
         <dl class="kv"><dt>Día y hora</dt><dd>${esc(capF(longDay(b.start.slice(0, 10))))} · ${b.start.slice(11)} h</dd><dt>Duración</dt><dd>${b.duration} min</dd>
-          <dt>Precio</dt><dd>${b.price ? fmt(b.price) : '—'}</dd>${b.gift_applied ? `<dt>Gift card</dt><dd>− ${fmt(b.gift_applied)} (${esc(b.gift_code)})</dd>` : ''}<dt>Seña pagada</dt><dd>${fmt(b.deposit_paid)}${b.pay_method_label && b.pay_method !== 'none' ? ` · ${esc(b.pay_method_label)}` : ''}${b.payment_id ? ` <span class="small muted">· pago ${esc(b.payment_id)}</span>` : ''}</dd>
+          <dt>Precio</dt><dd>${b.price ? fmt(b.price) : '—'}</dd>${b.gift_applied ? `<dt>Gift card</dt><dd>− ${fmt(b.gift_applied)} (${esc(b.gift_code)})</dd>` : ''}<dt>Seña pagada</dt><dd>${fmt(b.deposit_paid)}${b.pay_method_label && b.pay_method !== 'none' ? ` · ${esc(b.pay_method_label)}` : ''}${b.payment_id ? ` <span class="small muted">· pago ${esc(b.payment_id)}</span>` : ''}${b.deposit_due ? `<div class="small muted">La seña la cobra: ${esc(b.payee_label)}</div>` : ''}</dd>
           <dt>Resta cobrar en la casa</dt><dd><b>${fmt(rest)}</b></dd>
           ${b.pro_id ? `<dt>Comisión</dt><dd>${fmt(b.commission)} para ${esc(b.pro_name)} (${b.commission_percent ?? b.commission_percent_now}%${b.commission_percent != null ? ', fijada al realizarse' : ''})</dd>` : ''}</dl>
         <div class="row"><label class="fl"><span>Asesora</span><select id="bPro"><option value="">Sin asignar</option>${pros.map((p) => `<option value="${p.id}" ${p.id === b.pro_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -538,7 +538,7 @@ async function viewServices(editId = null) {
       <div class="row"><label class="fl"><span>Sección de la web</span><select id="eCat">${cats.map((c) => `<option value="${c.key}" ${c.key === ed.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
         <label class="fl"><span>Cómo se reserva</span><select id="eMode">${Object.entries(MODES).map(([k, l]) => `<option value="${k}" ${k === ed.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="fl"><span>Dónde se hace</span><select id="eRes">${res.map((x) => `<option value="${x.key}" ${x.key === ed.resource ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><span class="help">Dos servicios del mismo espacio no se superponen.</span></label></div>
-      <div class="row"><label class="fl"><span>Precio ($)</span><input id="ePrice" type="number" min="0" value="${ed.price ?? ''}" placeholder="Vacío = consultar"><span class="help">En efectivo. La seña se calcula sobre este precio.</span></label><label class="fl"><span>Precio con transferencia ($, opcional)</span><input id="ePriceT" type="number" min="0" value="${ed.price_transfer ?? ''}" placeholder="Vacío = el mismo"></label><label class="fl"><span>Duración (minutos)</span><input id="eDur" type="number" min="0" step="5" value="${ed.duration}"></label>
+      <div class="row"><label class="fl"><span>Precio ($)</span><input id="ePrice" type="number" min="0" value="${ed.price ?? ''}" placeholder="Vacío = consultar"><span class="help">En efectivo. La seña se calcula sobre este precio.</span></label><label class="fl"><span>Precio con transferencia ($, opcional)</span><input id="ePriceT" type="number" min="0" value="${ed.price_transfer ?? ''}" placeholder="Vacío = el mismo"></label><label class="fl"><span>Duración (minutos)</span><input id="eDur" type="number" min="0" step="5" value="${ed.duration}"></label><label class="fl"><span>Tiempo libre después (minutos)</span><input id="eGap" type="number" min="0" max="120" step="5" value="${ed.gapMinutes || 0}"><span class="help">Para preparar la sala o descansar antes del próximo turno (de la misma sala o asesora). 0 = turnos pegados.</span></label>
 </div>
       <label class="fl"><span>Descripción corta</span><textarea id="eShort" rows="2">${esc(ed.short)}</textarea></label>
       ${ed.id ? worksEditor(ed, r) : '<p class="small muted">Guardá el servicio para poder sumarle trabajos de antes y después.</p>'}
@@ -584,7 +584,7 @@ async function viewServices(editId = null) {
   });
   $('#eSave').onclick = async () => {
     const days = $$('[data-day]').filter((c) => c.checked).map((c) => Number(c.dataset.day));
-    const body = { name: $('#eName').value, tag: $('#eTag').value, category: $('#eCat').value, mode: $('#eMode').value, resource: $('#eRes').value, price: $('#ePrice').value, price_transfer: $('#ePriceT').value, duration: $('#eDur').value, short: $('#eShort').value, includes: $('#eInc').value, image: $('#eImg').value, visible: $('#eVis').checked, days: days.length === 7 ? [] : days };
+    const body = { name: $('#eName').value, tag: $('#eTag').value, category: $('#eCat').value, mode: $('#eMode').value, resource: $('#eRes').value, price: $('#ePrice').value, price_transfer: $('#ePriceT').value, duration: $('#eDur').value, gapMinutes: $('#eGap').value, short: $('#eShort').value, includes: $('#eInc').value, image: $('#eImg').value, visible: $('#eVis').checked, days: days.length === 7 ? [] : days };
     try { await (ed.id ? api('/services/' + ed.id, { method: 'PATCH', body }) : api('/services', { method: 'POST', body })); toast('Servicio guardado'); viewServices(); } catch (e) { $('#eErr').textContent = e.message; }
   };
   $('#eDel')?.addEventListener('click', (e) => confirmInline(e.target, '¿Borrar el servicio?', async () => { try { await api('/services/' + ed.id, { method: 'DELETE' }); toast('Borrado'); viewServices(); } catch (err) { $('#eErr').textContent = err.message; } }, 'Borrar'));
@@ -704,14 +704,10 @@ async function viewHours() {
         <p class="err" id="hbErr"></p><div class="actions"><button class="btn primary" id="hbAdd">Cerrar esos días</button></div>
         ${bl.blocks.length ? `<table class="offs">${groupDays(bl.blocks).map((g) => `<tr><td>${esc(rangeTxt(g))}<div class="small muted">${g.from ? `de ${hm(g.from)} a ${hm(g.to || '24:00')}` : 'Todo el día'} · ${resName(g.resource)}${g.reason ? ` · ${esc(g.reason)}` : ''}</div></td><td class="r"><button class="btn sm" data-rmb="${g.ids.join(',')}">Quitar</button></td></tr>`).join('')}</table>` : '<p class="muted small">No hay cierres cargados.</p>'}
       </div>
-      ${isAdmin() ? `<div class="card form"><h2>Espacio entre turnos</h2><p class="small muted">Minutos libres que quedan después de cada turno de la misma sala o asesora, para preparar la sala o descansar. En 0 los turnos van pegados. No se aplica entre los servicios de una misma reserva.</p>
-        <div class="row"><label class="fl"><span>Minutos entre turnos</span><input type="number" id="gapMin" min="0" max="120" step="5" value="${Number(S.booking.gapMinutes) || 0}"></label></div>
-        <div class="actions"><button class="btn primary" id="gapSave">Guardar espacio</button></div></div>` : ''}
       ${isAdmin() ? `<div class="card form"><h2>Salas</h2><p class="small muted">Cada servicio se hace en una sala. Si una sala atiende a dos personas a la vez (por ejemplo, dos manicuras), subí la capacidad.</p>
         <div id="resEd">${S.resources.map((r) => `<div class="row" data-res="${esc(r.key)}"><label class="fl"><span>Nombre</span><input value="${esc(r.name)}" data-rn></label><label class="fl"><span>A la vez</span><input type="number" min="1" max="20" value="${r.capacity}" data-rc></label></div>`).join('')}</div>
         <div class="actions"><button class="btn" id="resAdd">+ Sala</button><button class="btn primary" id="resSave">Guardar salas</button></div></div>` : ''}
     </div>`;
-  $('#gapSave')?.addEventListener('click', async () => { try { await api('/settings/booking', { method: 'PUT', body: { gapMinutes: $('#gapMin').value } }); toast('Espacio entre turnos guardado'); } catch (e) { toast(e.message, true); } });
   const HW = $('#houseWeek');
   bindWeek(HW, null); bindOffForm(ROOT.querySelector('#houseOff') || $('#houseOff'), 'hb');
   if (!isAdmin()) HW.querySelectorAll('input, button').forEach((x) => (x.disabled = true));
@@ -906,21 +902,23 @@ async function viewWithdrawals() {
 
 // ── Configuración ────────────────────────────────────────
 async function viewSettings() {
-  const [{ settings: S }, NF, GG] = await Promise.all([api('/settings'), api('/nifty').catch(() => null), api('/google').catch(() => null)]);
+  const [{ settings: S }, NF, GG, PR] = await Promise.all([api('/settings'), api('/nifty').catch(() => null), api('/google').catch(() => null), api('/pros').catch(() => ({ pros: [] }))]);
+  const mpPros = PR.pros.filter((x) => x.has_mp && x.active);
   const s = S.site, b = S.booking, g = S.giftcards, p = S.pay || {};
   const inp = (k, label, v, extra = '') => `<label class="fl"><span>${label}</span><input data-k="${k}" value="${esc(v)}" ${extra}></label>`;
   $('#view').innerHTML = `<div class="page-head"><div><h1>Configuración</h1></div><div class="actions"><button class="btn primary" id="setSave">Guardar cambios</button></div></div>
     <div class="grid g2">
       <div class="card form"><h2>La casa</h2>${inp('site.name', 'Nombre', s.name)}${inp('site.tagline', 'Frase', s.tagline)}${inp('site.announcement', 'Barra de anuncios', s.announcement)}
         <div class="row">${inp('site.address', 'Dirección', s.address)}${inp('site.city', 'Ciudad', s.city)}</div>
-        <div class="row">${inp('site.whatsapp', 'WhatsApp de la casa (el único de toda la web)', s.whatsapp)}</div>
+        <div class="row">${inp('site.whatsapp', 'WhatsApp de la casa', s.whatsapp)}</div>
+        <div class="row">${inp('site.headspaConsultas', 'WhatsApp · Consultas Head Spa', s.headspaConsultas || '')}${inp('site.maniConsultas', 'WhatsApp · Consultas Manicuría', s.maniConsultas || '')}</div>
         <div class="row">${inp('site.instagram', 'Instagram', s.instagram)}${inp('site.email', 'Email de contacto', s.email, 'type="email"')}</div></div>
       <div class="card form"><h2>Reservas</h2>
         <div class="row">${inp('booking.depositPercent', 'Seña (%)', b.depositPercent, 'type="number" min="0" max="100"')}${inp('booking.minNoticeHours', 'Anticipación mínima (horas)', b.minNoticeHours, 'type="number" min="0"')}${inp('booking.maxDaysAhead', 'Hasta cuántos días adelante', b.maxDaysAhead, 'type="number" min="1"')}</div>
         <div class="row">${inp('booking.slotStep', 'Turnos cada (minutos)', b.slotStep, 'type="number" min="5" step="5"')}${inp('booking.holdMinutes', 'Minutos para pagar la seña', b.holdMinutes, 'type="number" min="10"')}${inp('booking.cancelHours', 'Cancelar online hasta (horas antes)', b.cancelHours, 'type="number" min="0"')}</div>
-        <div class="row">${inp('booking.gapMinutes', 'Espacio entre turnos (minutos)', b.gapMinutes || 0, 'type="number" min="0" max="120" step="5"')}${inp('booking.reminderHours', 'Recordatorio (horas antes)', b.reminderHours, 'type="number" min="0"')}</div>
+        <div class="row">${inp('booking.reminderHours', 'Recordatorio (horas antes)', b.reminderHours, 'type="number" min="0"')}</div>
         <div class="row">${inp('booking.staffEmails', 'Avisos al equipo a (turno nuevo, transferencias, cancelaciones; emails separados por coma)', b.staffEmails)}</div>
-        <p class="small muted">Con seña en 0% los turnos online se confirman sin pagar nada. El espacio entre turnos deja libres esos minutos después de cada turno de la misma sala o asesora (para preparar la sala o descansar); en 0 los turnos pueden ir pegados. No se aplica entre los servicios de una misma reserva.</p></div>
+        <p class="small muted">Con seña en 0% los turnos online se confirman sin pagar nada. El tiempo libre entre turnos se carga en cada servicio (Servicios → el servicio).</p></div>
       ${NF ? `<div class="card form" id="nfCard"><h2>Integración con Nifty</h2>
         <p class="small muted">Cada turno (reservado, confirmado, realizado o cancelado) se manda al embudo de Casa Samadhi en Nifty, con el canal del que vino (Meta, Google u Otro). No se mandan datos de las clientas. La dirección y la clave se generan en Nifty: ficha del cliente → Embudo → Turnos → Conectar sistema de reservas.</p>
         <label class="check"><input type="checkbox" id="nfOn" ${NF.enabled ? 'checked' : ''}> Mandar los turnos a Nifty</label>
@@ -942,12 +940,14 @@ async function viewSettings() {
         <div class="actions"><button class="btn" id="ggRefresh">Actualizar ahora</button><button class="btn primary" id="ggSave">Guardar reseñas</button></div></div>` : ''}
       <div class="card form"><h2>Medios de pago de la seña</h2>
         <label class="check"><input type="checkbox" data-k="pay.mpEnabled" ${p.mpEnabled !== false ? 'checked' : ''}> Mercado Pago (se confirma solo al acreditarse)</label>
+        <p class="small muted">La seña se cobra con el Mercado Pago de la asesora que atiende el turno: se carga en Asesoras de belleza → la ficha → Cobro de señas. ${mpPros.length ? `Lo tienen: ${mpPros.map((x) => esc(x.name)).join(', ')}.` : '<b>Todavía ninguna asesora lo tiene cargado.</b>'}</p>
         <label class="check"><input type="checkbox" data-k="pay.transferEnabled" ${p.transferEnabled ? 'checked' : ''}> Transferencia bancaria (la confirmás vos desde el turno o el Resumen)</label>
         <div class="row">${inp('pay.alias', 'Alias', p.alias)}${inp('pay.cbu', 'CBU / CVU (22 números)', p.cbu, 'inputmode="numeric"')}</div>
         <div class="row">${inp('pay.holder', 'Titular de la cuenta', p.holder)}${inp('pay.bank', 'Banco o billetera', p.bank)}${inp('pay.cuit', 'CUIT', p.cuit)}</div>
         <div class="row">${inp('pay.transferHoldHours', 'Horas que se guarda el turno esperando la transferencia', p.transferHoldHours, 'type="number" min="1" max="72"')}</div>
-        <p class="small muted">La transferencia aparece en la web solo si hay alias o CBU cargado. La clienta ve estos datos al reservar y en el email.</p></div>
+        <p class="small muted">Esta es la cuenta de la casa. Si la asesora que atiende tiene su propia cuenta cargada en su ficha, la clienta ve la de ella. La clienta ve estos datos al reservar y en el email.</p></div>
       <div class="card form"><h2>Gift cards</h2><label class="check"><input type="checkbox" data-k="giftcards.enabled" ${g.enabled ? 'checked' : ''}> Vender gift cards en la web</label>
+        <label class="fl"><span>Las cobra (Mercado Pago de)</span><select data-k="giftcards.payee_id"><option value="">Nadie: no se venden online</option>${mpPros.map((x) => `<option value="${x.id}" ${g.payee_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><span class="help">Solo aparecen las asesoras con Mercado Pago cargado. Sin nadie elegido, en la web no se venden (se pueden emitir en la casa y usar al reservar).</span></label>
         ${inp('giftcards.amounts', 'Montos sugeridos (separados por coma)', g.amounts.join(', '))}<div class="row">${inp('giftcards.min', 'Monto mínimo', g.min, 'type="number" min="0"')}${inp('giftcards.validityDays', 'Validez (días)', g.validityDays, 'type="number" min="7"')}</div></div>
     </div>`;
   $('#nfSave')?.addEventListener('click', async () => {
@@ -1046,6 +1046,12 @@ function proForm(box, p, meta) {
         ${v.has_access ? '<label class="check"><input type="checkbox" id="pf_noaccess"> Quitarle el acceso al panel</label>' : ''}
         <label class="check"><input type="checkbox" id="pf_admin" ${v.is_admin ? 'checked' : ''}> También es administradora</label>
         <p class="small muted" style="margin-top:-6px">Con su contraseña entra al panel completo, como Administración. Sigue atendiendo sus turnos y cobrando su comisión.</p>
+        <h3 class="h3">Cobro de señas</h3>
+        <p class="small muted">La seña de los turnos que atiende ella se cobra acá. Si no cargás nada, cobra la cuenta de la casa (la transferencia) y no se puede pagar con Mercado Pago.</p>
+        <label class="fl"><span>Mercado Pago · Access Token de producción</span><input id="pf_mp" type="password" autocomplete="off" placeholder="${v.has_mp ? 'Cargado (escribí uno nuevo para cambiarlo)' : 'APP_USR-…'}"><span class="help">En Mercado Pago, con la cuenta de ella: Tus integraciones → tu aplicación → Credenciales de producción → Access Token.</span></label>
+        ${v.has_mp ? '<label class="check"><input type="checkbox" id="pf_nomp"> Quitar su Mercado Pago</label>' : ''}
+        <div class="row"><label class="fl"><span>Alias (transferencias)</span><input id="pf_b_alias" value="${esc(v.bank?.alias || '')}"></label><label class="fl"><span>CBU / CVU</span><input id="pf_b_cbu" inputmode="numeric" value="${esc(v.bank?.cbu || '')}"></label></div>
+        <div class="row"><label class="fl"><span>Titular</span><input id="pf_b_holder" value="${esc(v.bank?.holder || '')}"></label><label class="fl"><span>Banco o billetera</span><input id="pf_b_bank" value="${esc(v.bank?.bank || '')}"></label><label class="fl"><span>CUIT</span><input id="pf_b_cuit" value="${esc(v.bank?.cuit || '')}"></label></div>
         ${p ? `<label class="check"><input type="checkbox" id="pf_active" ${v.active ? 'checked' : ''}> Activa (si la das de baja no se le asignan turnos nuevos ni puede entrar)</label>` : ''}
       </div>
       <div class="form"><h3 class="h3">Servicios que hace</h3>
@@ -1079,6 +1085,9 @@ function proForm(box, p, meta) {
     if ($('#pf_noaccess')?.checked) body.remove_access = true;
     if ($('#pf_active')) body.active = $('#pf_active').checked;
     body.is_admin = $('#pf_admin').checked;
+    if ($('#pf_mp').value.trim()) body.mp_token = $('#pf_mp').value.trim();
+    if ($('#pf_nomp')?.checked) body.clear_mp = true;
+    body.bank = { alias: $('#pf_b_alias').value, cbu: $('#pf_b_cbu').value, holder: $('#pf_b_holder').value, bank: $('#pf_b_bank').value, cuit: $('#pf_b_cuit').value };
     e.target.disabled = true;
     try {
       const r = p ? await api('/pros/' + p.id, { method: 'PATCH', body }) : await api('/pros', { method: 'POST', body });
