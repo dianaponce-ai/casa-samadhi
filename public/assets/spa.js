@@ -117,21 +117,31 @@ function actionsFor(s) {
   if (s.mode === 'online') return `<button class="btn solid sm" data-book-svc="${s.id}">Reservar</button><button class="btn sm" data-gift-svc="${s.id}">Regalar</button>`;
   return `<a class="btn sm" href="${wa(svcWa(s), `Hola! Quiero consultar por ${s.name} en Casa Samadhi.`)}" target="_blank" rel="noopener">Consultar por WhatsApp</a>`;
 }
-/** Reseñas de Google (las trae el servidor de la ficha de la casa). Sin reseñas, la sección no aparece. */
-function renderReviews() {
-  const R = SITE.reviews, box = $('#resenas');
-  if (!box) return;
-  box.hidden = !R || !R.reviews?.length;
+/** Reseñas de Google: se piden recién al acercarse a la sección (cada pedido es una consulta a Google). Sin reseñas, no aparece. */
+let revAsked = false;
+function watchReviews() {
+  const mark = $('#revMark');
+  if (!SITE.reviews || !mark || revAsked || SOLO || THANKS || !('IntersectionObserver' in window)) return;
+  revAsked = true;
+  new IntersectionObserver((es, ob) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    ob.disconnect();
+    api('/api/reviews').then(renderReviews).catch(() => {});
+  }, { rootMargin: '300px 0px' }).observe(mark);
+}
+function renderReviews(R) {
+  const box = $('#resenas');
+  box.hidden = !R?.reviews?.length;
   if (box.hidden) return;
-  const stars = (n) => `<span class="stars" aria-label="${n} de 5 estrellas">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= Math.round(n) ? 'on' : ''}">★</i>`).join('')}</span>`;
+  const stars = (n) => `<span class="stars" role="img" aria-label="${n} de 5 estrellas">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= Math.round(n) ? 'on' : ''}">★</i>`).join('')}</span>`;
   $('#revScore').innerHTML = `<b>${R.rating.toFixed(1).replace('.', ',')}</b> ${stars(R.rating)} <span>${R.count} ${R.count === 1 ? 'reseña' : 'reseñas'} en Google</span>`;
   $('#revList').innerHTML = R.reviews.map((r) => `<figure class="rev">
     <div class="rev-top">${stars(r.rating)}<span class="rev-when">${esc(r.when)}</span></div>
     <blockquote>${esc(r.text)}</blockquote>
-    <figcaption><span class="rev-ini" aria-hidden="true">${esc((r.author || '?').trim().charAt(0).toUpperCase())}</span>${r.author_url ? `<a href="${esc(r.author_url)}" target="_blank" rel="noopener nofollow">${esc(r.author)}</a>` : esc(r.author)}</figcaption>
+    <figcaption>${r.photo ? `<img class="rev-ini" src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<span class="rev-ini" aria-hidden="true">${esc((r.author || '?').trim().charAt(0).toUpperCase())}</span>`}<span>${r.author_url ? `<a href="${esc(r.author_url)}" target="_blank" rel="noopener nofollow">${esc(r.author)}</a>` : esc(r.author)}${r.translated ? '<small>Traducida por Google</small>' : ''}${r.url ? `<small><a href="${esc(r.url)}" target="_blank" rel="noopener nofollow">Ver en Google Maps</a></small>` : ''}</span></figcaption>
   </figure>`).join('');
   if (R.url) $('#revAll').href = R.url;
-  $('#revWrite').href = R.write_url;
+  $('#revWrite').href = SITE.reviews.write_url;
 }
 function renderSections() {
   const S = SITE.site;
@@ -181,7 +191,7 @@ function renderSections() {
     <div class="actions">${s.mode === 'online' ? `<button class="btn solid sm" data-book-svc="${s.id}">Reservar</button>` : actionsFor(s)}</div></div></article>`).join('');
   $('#events').innerHTML = SITE.events.map((e) => { const d = dayLabel(e.date); return `<div class="event"><div class="d">${d.d}<small>${MONTHS[d.m - 1]}</small></div><div><h4>${esc(e.title)}</h4><p>${esc(d.long)}${e.from ? ` · ${esc(e.from)}${e.to ? ` a ${esc(e.to)}` : ''} h` : ''}${e.price ? ` · ${fmt(e.price)}` : ''}</p>${e.description ? `<p>${esc(e.description)}</p>` : ''}<p><a href="${wa(S.whatsapp, `Hola! Quiero reservar un lugar para "${e.title}" (${d.long}).`)}" target="_blank" rel="noopener">Reservar mi lugar por WhatsApp →</a></p></div></div>`; }).join('');
   $('#eventsWa').href = wa(S.whatsapp, 'Hola! Quiero consultar por un evento en Casa Samadhi.');
-  renderReviews();
+  watchReviews();
   $('#faqList').innerHTML = SITE.faq.map((f, i) => `<details class="qa"${i === 0 ? ' open' : ''}><summary>${esc(f.q)}<i aria-hidden="true"></i></summary><div class="qa-a">${md(f.a)}</div></details>`).join('');
   const H = SITE.hours;
   const fmtW = (list) => (list?.length ? list.map((w) => `${w.from} a ${w.to}`).join(' y ') : 'Cerrado');
