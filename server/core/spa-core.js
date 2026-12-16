@@ -10,7 +10,7 @@ import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, PAYMENTS, GIFTCA
 import { renderEmail, TEMPLATES, GROUPS, VARS, sampleContext, longDate } from './emails.js';
 
 export const STATE_VERSION = 1;
-export const EMAIL_DEFAULTS = { enabled: {}, custom: {}, pendingMinutes: 15, thanksHours: 20, giftExpiringDays: 30, dailyHour: 20, reviewUrl: '' };
+export const EMAIL_DEFAULTS = { enabled: {}, custom: {}, pendingMinutes: 15, thanksHours: 20, giftExpiringDays: 30, dailyHour: 20, reviewUrl: 'https://g.page/r/Ccgo_c9ghAZpECE/review' };
 /** Completa ajustes que faltan en estados guardados con versiones anteriores. */
 function ensure(st) {
   st.settings.emails = { ...structuredClone(EMAIL_DEFAULTS), ...(st.settings.emails || {}) };
@@ -123,6 +123,11 @@ const MIGRATIONS = {
     const site = st.settings.site;
     if (!site.headspaConsultas) site.headspaConsultas = SITE.headspaConsultas;
     if (!site.maniConsultas) site.maniConsultas = SITE.maniConsultas;
+  },
+  // Link de reseñas de Google de Casa Samadhi, para el email "Gracias por venir".
+  'resena-google-2026-12': (st) => {
+    st.settings.emails ||= {};
+    if (!st.settings.emails.reviewUrl) st.settings.emails.reviewUrl = 'https://g.page/r/Ccgo_c9ghAZpECE/review';
   },
   // El espacio entre turnos pasó de ser uno general a uno por servicio: el que estaba cargado queda en cada servicio.
   'espacio-por-servicio-2026-12': (st) => {

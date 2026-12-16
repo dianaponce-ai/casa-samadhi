@@ -946,3 +946,13 @@ test('días extra de una asesora: un sábado puntual o intercalado, dentro del h
   assert.equal(after.conflicts.length, 1);
   assert.ok(st.audit.some((a) => a.action.includes('días extra')));
 });
+
+test('gracias por venir: muestra el link de reseñas de Google como texto', async () => {
+  const { renderEmail } = await import('../server/core/emails.js');
+  const st = seedState();
+  const R = 'https://g.page/r/Ccgo_c9ghAZpECE/review';
+  assert.equal(st.settings.emails.reviewUrl, R);
+  const { html } = renderEmail('booking_thanks', { site: st.settings.site, home: 'https://x/', reviewUrl: R, booking: { name: 'Ana Pérez', service_name: 'Ritual' } });
+  assert.ok(html.includes(`>${R}</a>`));
+  assert.ok(html.includes('Dejar una reseña'));
+});
