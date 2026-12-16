@@ -281,8 +281,11 @@ function proFree(st, nowMs, proId, date, startMin, dur, ignoreId = null, group =
 // Cada asesora sigue el horario de la casa (schedule = null) o tiene el suyo: { 0..6: [{ from, to }] }.
 // Sus días libres son bloqueos con pro_id. La casa siempre es el límite: fuera del horario de la casa no hay turnos.
 const proWeek = (st, p) => (p.schedule ? p.schedule : st.settings.hours);
+// Días extra: fechas puntuales en las que atiende aunque ese día de la semana no venga (por ejemplo, un sábado cada tanto).
+// Sin horario propio, ese día atiende en el horario de la casa.
+const extraWins = (st, p, date) => (p.extra || []).filter((x) => x.date === date).flatMap((x) => (x.from ? [{ from: x.from, to: x.to }] : st.settings.hours[weekday(date)] || []));
 function proWorks(st, p, date, startMin, dur) {
-  const wins = proWeek(st, p)[weekday(date)] || [];
+  const wins = [...(proWeek(st, p)[weekday(date)] || []), ...extraWins(st, p, date)];
   if (!wins.some((w) => toMin(w.from) <= startMin && startMin + dur <= toMin(w.to))) return false;
   return !st.blocks.some((k) => k.pro_id === p.id && k.date === date && (!k.from || (startMin < (k.to ? toMin(k.to) : 24 * 60) && toMin(k.from) < startMin + dur)));
 }
@@ -303,7 +306,8 @@ const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'vierne
 function scheduleView(st, env, p) {
   const today = dayKey(localNow(env));
   return { pro: { id: p.id, name: p.name }, follows: !p.schedule, week: proWeek(st, p), house: st.settings.hours,
-    timeoff: st.blocks.filter((k) => k.pro_id === p.id && k.date >= today).sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from)) };
+    timeoff: st.blocks.filter((k) => k.pro_id === p.id && k.date >= today).sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from)),
+    extra: (p.extra || []).filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date)) };
 }
 /** Turnos que la asesora tiene en días u horarios en los que ya no va a estar. */
 function scheduleConflicts(st, env, p) {
@@ -327,6 +331,38 @@ async function scheduleRoute(st, env, method, sub, body, p, staff) {
     if (body.date < dayKey(localNow(env))) fail(422, 'Elegí un día de hoy en adelante.');
     for (let d = body.date; d <= to; d = addDays(d, 1)) st.blocks.push({ id: ++st.ids.block, date: d, from: body.from || '', to: body.to || '', resource: 'pro', pro_id: p.id, reason: clean(body.reason, 120) });
     audit(st, env, staff, `${staff.id === p.id ? 'Marcó' : `Marcó para ${p.name}`} ${body.from ? `ausencia el ${body.date} de ${body.from} a ${body.to || 'cierre'}` : `día${to !== body.date ? 's' : ''} libre${to !== body.date ? 's' : ''} ${body.date}${to !== body.date ? ` a ${to}` : ''}`}${body.reason ? ` (${clean(body.reason, 120)})` : ''}`);
+    return { ...scheduleView(st, env, p), conflicts: scheduleConflicts(st, env, p) };
+  }
+  // Días extra (fechas puntuales): uno solo o repetido cada N semanas hasta una fecha.
+  if (method === 'POST' && sub[0] === 'extra') {
+    if (!isDate(body.date)) fail(422, 'Elegí el día.');
+    if (body.date < dayKey(localNow(env))) fail(422, 'Elegí un día de hoy en adelante.');
+    if ((body.from && !isTime(body.from)) || (body.to && !isTime(body.to)) || (!!body.from !== !!body.to) || (body.from && body.from >= body.to)) fail(422, 'Revisá el horario (de y a), o dejalo vacío para el horario de la casa.');
+    const wd = weekday(body.date), house = st.settings.hours[wd] || [];
+    if (!house.length) fail(422, `La casa está cerrada los ${DAY_NAMES[wd]}: primero hay que abrirla ese día en Horarios y bloqueos.`);
+    if (body.from && !house.some((w) => w.from <= body.from && body.to <= w.to)) fail(422, `Ese horario queda fuera del horario de la casa de los ${DAY_NAMES[wd]} (${house.map((w) => `${w.from} a ${w.to}`).join(' y ')}).`);
+    const every = [0, 1, 2, 3, 4].includes(Number(body.every)) ? Number(body.every) : 0;
+    const until = every && isDate(body.until) ? body.until : body.date;
+    if (until < body.date || addDays(body.date, 366) < until) fail(422, 'Revisá hasta cuándo se repite (máximo un año).');
+    p.extra = (p.extra || []).filter((x) => x.date >= dayKey(localNow(env)));
+    const added = [];
+    for (let d = body.date; d <= until; d = addDays(d, 7 * (every || 1))) {
+      if (p.extra.some((x) => x.date === d && x.from === (body.from || ''))) continue;
+      const x = { id: ++st.ids.block, date: d, from: body.from || '', to: body.to || '', note: clean(body.note, 120) };
+      p.extra.push(x); added.push(x);
+      if (!every) break;
+    }
+    if (p.extra.length > 120) fail(422, 'Son demasiados días extra: borrá algunos o elegí un rango más corto.');
+    if (!added.length) fail(409, 'Ese día ya estaba cargado.');
+    audit(st, env, staff, `${staff.id === p.id ? 'Sumó' : `Sumó para ${p.name}`} ${added.length === 1 ? 'el día extra' : `${added.length} días extra`} ${added.map((x) => x.date).join(', ')}${body.from ? ` de ${body.from} a ${body.to}` : ''}`);
+    return { ...scheduleView(st, env, p), conflicts: scheduleConflicts(st, env, p) };
+  }
+  if (method === 'DELETE' && sub[0] === 'extra' && sub[1]) {
+    const ids = String(sub[1]).split(',').map(Number);
+    const gone = (p.extra || []).filter((x) => ids.includes(x.id));
+    if (!gone.length) fail(404, 'No encontramos ese día extra.');
+    p.extra = p.extra.filter((x) => !gone.includes(x));
+    audit(st, env, staff, `Quitó ${gone.length === 1 ? 'el día extra' : 'los días extra'} ${gone.map((x) => x.date).join(', ')}${staff.id === p.id ? '' : ` de ${p.name}`}`);
     return { ...scheduleView(st, env, p), conflicts: scheduleConflicts(st, env, p) };
   }
   if (method === 'DELETE' && sub[0] === 'timeoff' && sub[1]) {
