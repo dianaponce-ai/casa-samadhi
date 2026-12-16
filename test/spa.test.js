@@ -731,3 +731,25 @@ test('administración borra la cuenta web de una clienta: ya no entra, pero qued
   assert.ok(st.audit.some((a) => a.action.includes('Borró la cuenta web')));
   await assert.rejects(call(st, env, 'DELETE', '/api/admin/clients/account', { key: 'ana@ejemplo.com' }, admin), (e) => e.status === 404);
 });
+
+test('espacio entre turnos: deja libres esos minutos antes y después, salvo dentro de una misma reserva', async () => {
+  const st = bare(), env = makeEnv();
+  const adm = { id: 99, email: 'adm@x.com', name: 'Adm', role: 'admin' };
+  const slots = async () => (await call(st, env, 'GET', '/api/availability?service=1&days=2')).days[1].slots;
+  await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '12:00', ...who });
+  const sinEspacio = await slots();
+  assert.ok(sinEspacio.includes('11:00') && sinEspacio.includes('13:00'));
+  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 15 }, adm);
+  assert.equal(st.settings.booking.gapMinutes, 15);
+  const conEspacio = await slots();
+  assert.ok(!conEspacio.includes('11:00') && !conEspacio.includes('13:00'));
+  assert.ok(conEspacio.includes('10:30') || conEspacio.includes('10:00'));
+  assert.ok(conEspacio.includes('13:30'));
+  // Dos servicios seguidos de la misma clienta en la misma reserva siguen pudiendo ir pegados.
+  const g = await call(st, env, 'POST', '/api/bookings', { items: [{ service_id: 1, date: '2026-11-05', time: '10:00' }, { service_id: 2, date: '2026-11-05', time: '11:00' }], ...who });
+  assert.equal(g.booking.items.length, 2);
+  // Otra clienta, en cambio, no puede reservar pegada.
+  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '12:30', ...who, email: 'otra@ejemplo.com' }), (e) => e.status === 409);
+  await call(st, env, 'PUT', '/api/admin/settings/booking', { gapMinutes: 999 }, adm);
+  assert.equal(st.settings.booking.gapMinutes, 120);
+});
