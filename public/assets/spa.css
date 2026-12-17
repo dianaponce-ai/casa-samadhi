@@ -3,7 +3,7 @@
    con más aire y ritmo lento: fotos grandes, listas de precios como carta y un paso a paso para reservar. */
 :root {
   --marfil: #f4efe6; --papel: #faf7f1; --arena: #e3d6c3; --arena-2: #d6c6ae;
-  --oliva: #4c5a3d; --oliva-osc: #3b4630; --dorado: #a8843f; --negro: #191816;
+  --oliva: #4c5a3d; --oliva-osc: #3b4630; --oliva-suave: #e2e4d2; --oliva-l: rgba(76, 90, 61, .35); --dorado: #a8843f; --negro: #191816;
   --tinta: #191816; --suave: #6d675d; --linea: #d8cebe; --error: #8a3a2a;
   --display: "Italiana", "Didot", "Bodoni 72", Georgia, serif;
   --serif: "Cormorant Garamond", "Garamond", Georgia, serif;
@@ -108,7 +108,7 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 .rituals { padding-block: 100px 110px; }
 .ritual-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 400px)); justify-content: center; gap: 28px; }
 .ritual { display: flex; flex-direction: column; background: var(--papel); border: 1px solid var(--linea); min-width: 0; }
-.ritual .ph { aspect-ratio: 4 / 5; overflow: hidden; background: var(--arena); position: relative; }
+.ritual .ph { aspect-ratio: 4 / 3; overflow: hidden; background: var(--arena); position: relative; }
 .ritual .ph img { width: 100%; height: 100%; object-fit: cover; transition: transform 1.4s var(--ease); }
 .ritual:hover .ph img { transform: scale(1.04); }
 .ritual .ph .tag { position: absolute; top: 14px; left: 14px; background: var(--papel); font-size: 9px; letter-spacing: .26em; text-transform: uppercase; padding: 5px 9px; }
@@ -499,7 +499,7 @@ form.bk { display: grid; gap: 14px; padding-top: 6px; }
 
 /* La plaquita del servicio */
 .plaque { margin-top: 10px; border: 1px solid var(--oro-l); border-radius: 22px; background: var(--papel); overflow: hidden; }
-.plaque .pl-ph { aspect-ratio: 16 / 9; overflow: hidden; background: var(--beige); }
+.plaque .pl-ph { aspect-ratio: 5 / 2; overflow: hidden; background: var(--beige); }
 .plaque .pl-ph img { width: 100%; height: 100%; object-fit: cover; }
 .plaque .pl-in { padding: 22px 22px 24px; display: grid; justify-items: center; text-align: center; }
 .plaque .pl-ic { width: 56px; height: 56px; border-radius: 50%; background: var(--beige); display: grid; place-items: center; margin-top: -50px; border: 4px solid var(--papel); }
@@ -622,3 +622,21 @@ body.lb-on { overflow: hidden; }
 .proof-btn { cursor: pointer; }
 .proof-btn.busy { opacity: .6; pointer-events: none; }
 .status.thanks .big { font-size: 44px; }
+
+/* ── Acentos verde oliva ───────────────────────── */
+.announce { background: var(--oliva); }
+.btn.solid { background: var(--oliva); border-color: var(--oliva); }
+.btn.solid:hover { background: var(--oliva-osc); border-color: var(--oliva-osc); }
+.sec-head > .caps { color: var(--oliva); }
+.ritual .ph .tag { background: var(--oliva); color: var(--marfil); }
+.pillar:hover { background: var(--oliva-suave); }
+.visit { background: var(--oliva-osc); }
+/* Turnero */
+.drawer .steps span.on { background: var(--oliva); }
+.drawer .step-t { color: var(--oliva); }
+.drawer .step-t.grp::after { background: var(--oliva-l); }
+.drawer .svc .ic, .plaque .pl-ic, .plaque .ic { background: var(--oliva-suave); }
+.drawer .svc:hover, .drawer .svc[aria-pressed="true"] { border-color: var(--oliva); }
+.drawer .time:hover { border-color: var(--oliva); }
+.drawer .fl input:focus, .drawer .fl textarea:focus { border-color: var(--oliva); }
+.plaque .pl-tag { color: var(--oliva); }
