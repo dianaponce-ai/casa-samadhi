@@ -956,3 +956,30 @@ test('gracias por venir: muestra el link de reseñas de Google como texto', asyn
   assert.ok(html.includes(`>${R}</a>`));
   assert.ok(html.includes('Dejar una reseña'));
 });
+
+test('mi perfil: la asesora ve lo suyo y cambia su foto; administración también puede', async () => {
+  const deleted = [];
+  const st = bare(), env = { ...makeEnv(), saveImage: async (d, p) => `uploads/${p}-${d.length}.webp`, deleteImage: async (f) => { deleted.push(f); } };
+  const admin = { id: 1, email: 'a@a.com', name: 'Admin', role: 'admin', password_hash: 'x$x' }; st.staff.push(admin);
+  const svc = st.services[0];
+  const pro = { id: 2, email: 't@t.com', name: 'Trini', role: 'pro', active: true, password_hash: 'x$x', services: [svc.id], phone: '221 555', pay: { type: 'comision', percent: 40, base: 0 }, mp_token: 'SECRETO' };
+  const otra = { id: 3, email: 'b@b.com', name: 'Belu', role: 'pro', active: true, password_hash: 'x$x', services: [] };
+  st.staff.push(pro, otra); st.ids.staff = 3;
+  const p = await call(st, env, 'GET', '/api/admin/me/profile', undefined, pro);
+  assert.equal(p.pro.name, 'Trini'); assert.equal(p.pro.phone, '221 555'); assert.equal(p.pro.has_mp, true);
+  assert.ok(!JSON.stringify(p).includes('SECRETO'));
+  assert.deepEqual(p.services.map((s) => s.id), [svc.id]);
+  assert.ok(p.report);
+  const r = await call(st, env, 'POST', '/api/admin/me/photo', { image: 'data:image/webp;base64,AAAA' }, pro);
+  assert.ok(r.pro.photo.startsWith('uploads/asesora')); assert.equal(r.me.photo, pro.photo);
+  await call(st, env, 'POST', '/api/admin/me/photo', { image: 'data:image/webp;base64,BBBBBB' }, pro);
+  assert.equal(deleted.length, 1); // la vieja se borra
+  await call(st, env, 'DELETE', '/api/admin/me/photo', undefined, pro);
+  assert.equal(pro.photo, '');
+  // Una asesora no toca la foto de otra; administración sí.
+  await assert.rejects(call(st, env, 'POST', '/api/admin/pros/3/photo', { image: 'data:x' }, pro));
+  await call(st, env, 'POST', '/api/admin/pros/3/photo', { image: 'data:image/webp;base64,CC' }, admin);
+  assert.ok(otra.photo);
+  // Administración no tiene "Mi perfil" de asesora.
+  await assert.rejects(call(st, env, 'GET', '/api/admin/me/profile', undefined, admin));
+});

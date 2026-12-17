@@ -69,13 +69,13 @@ const NAV_GROUPS = [
 const SECTIONS = NAV_GROUPS.flatMap(([, l]) => l);
 const ADMIN_ONLY = new Set(['configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias']);
 // Lo que ve una asesora: solo sus turnos, sus servicios, sus comisiones y lo que hizo.
-const PRO_SECTIONS = [['inicio', 'Inicio'], ['agenda', 'Mi agenda'], ['horarios', 'Mis días y horarios'], ['turnos', 'Mis turnos'], ['clientas', 'Mis clientas'], ['misservicios', 'Mis servicios'], ['comisiones', 'Mis comisiones'], ['actividad', 'Mi actividad']];
+const PRO_SECTIONS = [['inicio', 'Inicio'], ['perfil', 'Mi perfil'], ['agenda', 'Mi agenda'], ['horarios', 'Mis días y horarios'], ['turnos', 'Mis turnos'], ['clientas', 'Mis clientas'], ['misservicios', 'Mis servicios'], ['comisiones', 'Mis comisiones'], ['actividad', 'Mi actividad']];
 const PRO_ALLOWED = new Set([...PRO_SECTIONS.map(([k]) => k), 'turno', 'clienta']);
 let attention = 0;
 function renderNav(active) {
   const btn = ([k, l]) => `<button data-nav="${k}" ${k === active ? 'aria-current="page"' : ''}>${l}${k === 'resumen' && attention ? `<span class="count">${attention}</span>` : ''}</button>`;
   if (isPro()) { $('#nav').innerHTML = PRO_SECTIONS.map(btn).join(''); return; }
-  $('#nav').innerHTML = NAV_GROUPS.map(([g, l]) => { const items = l.filter(([k]) => isAdmin() || !ADMIN_ONLY.has(k)); return items.length ? `<div class="nav-group">${esc(g)}</div>${items.map(btn).join('')}` : ''; }).join('');
+  $('#nav').innerHTML = (ME.role === 'pro' ? btn(['perfil', 'Mi perfil']) : '') + NAV_GROUPS.map(([g, l]) => { const items = l.filter(([k]) => isAdmin() || !ADMIN_ONLY.has(k)); return items.length ? `<div class="nav-group">${esc(g)}</div>${items.map(btn).join('')}` : ''; }).join('');
 }
 $('#nav').addEventListener('click', (e) => { const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav); });
 if (!EMBED) window.addEventListener('hashchange', route);
@@ -87,7 +87,7 @@ function route() {
   const view = $('#view');
   view.innerHTML = '<p class="muted">Cargando…</p>';
   const fn = { agenda: () => viewAgenda(id), resumen: viewDashboard, turnos: viewBookings, turno: () => viewBooking(id), clientas: viewClients, clienta: () => viewClient(decodeURIComponent(id || '')), servicios: viewServices, horarios: () => (isPro() ? viewMySchedule() : viewHours()), giftcards: viewGifts, giftcard: () => viewGift(id), eventos: viewEvents, emails: viewEmails, arrepentimientos: viewWithdrawals, configuracion: viewSettings, usuarios: viewUsers,
-    asesoras: viewPros, asesora: () => viewPro(id), caja: () => viewCash(id), ganancias: viewPnl, historial: viewAudit, inicio: viewProHome, misservicios: viewProServices, comisiones: () => viewCommissions(id), actividad: viewProActivity }[sec] || viewAgenda;
+    asesoras: viewPros, asesora: () => viewPro(id), caja: () => viewCash(id), ganancias: viewPnl, historial: viewAudit, inicio: viewProHome, perfil: viewMyProfile, misservicios: viewProServices, comisiones: () => viewCommissions(id), actividad: viewProActivity }[sec] || viewAgenda;
   Promise.resolve(fn()).catch((err) => { view.innerHTML = `<div class="notice">${esc(err.message)}</div>`; });
   view.focus({ preventScroll: true });
   if (EMBED) EMBED.scrollTop?.(); else window.scrollTo(0, 0);
@@ -1106,7 +1106,7 @@ async function viewPro(id) {
   prosMonth = prosMonth || monthKey();
   const d = await api(`/pros/${id}?month=${prosMonth}`);
   const p = d.pro, r = d.report;
-  $('#view').innerHTML = `<div class="page-head"><div><a class="small" href="#asesoras">← Asesoras de belleza</a><h1 style="margin-top:6px">${esc(p.name)}</h1><div class="sub">${p.active ? '' : '<span class="pill s-cancelled">De baja</span> · '}${esc(p.specialty || 'Asesora')} · ${esc(payText(p.pay))}${p.has_access ? ` · entra como ${esc(p.email)}` : ' · sin acceso al panel'}${p.email ? ` · avisos a ${esc(p.email)}` : ' · <b>sin correo: no le llegan los avisos de sus turnos</b>'}</div></div>
+  $('#view').innerHTML = `<div class="page-head"><div><a class="small" href="#asesoras">← Asesoras de belleza</a><div class="pro-title">${avatar(p, 'md')}<div><h1>${esc(p.name)}</h1><div class="actions" id="pPh" style="margin-top:6px"></div></div></div><div class="sub">${p.active ? '' : '<span class="pill s-cancelled">De baja</span> · '}${esc(p.specialty || 'Asesora')} · ${esc(payText(p.pay))}${p.has_access ? ` · entra como ${esc(p.email)}` : ' · sin acceso al panel'}${p.email ? ` · avisos a ${esc(p.email)}` : ' · <b>sin correo: no le llegan los avisos de sus turnos</b>'}</div></div>
       <div class="actions"><button class="btn" id="pEdit">Editar</button><a class="btn" href="#turnos" id="pTurnos">Ver sus turnos</a><button class="btn danger" id="pDel">Borrar asesora</button></div></div>
     <div id="pEd"></div>
     <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="t">${esc(capF(monthLabel(r.month)))}</span></div>
@@ -1120,6 +1120,7 @@ async function viewPro(id) {
     </div>
     <div id="schBox" style="margin-top:14px"></div>`;
   renderSchedule($('#schBox'), `/pros/${id}/schedule`, { self: false });
+  photoButtons($('#pPh'), `/pros/${id}/photo`, !!p.photo, () => { PROS_CACHE = null; viewPro(id); });
   $$('[data-m]').forEach((b) => (b.onclick = () => { prosMonth = b.dataset.m; viewPro(id); }));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   $('#pEdit').onclick = () => proForm($('#pEd'), p, d);
@@ -1190,13 +1191,66 @@ async function viewProActivity() {
   $('#view').innerHTML = `<div class="page-head"><div><h1>Mi actividad</h1><div class="sub">Lo que hiciste desde tu usuario. La administración ve este mismo registro.</div></div></div><div class="card">${auditList(r.audit)}</div>`;
 }
 
+// ── Mi perfil (cada asesora) ────────────────────────────
+/** Foto redonda de la asesora o, si no tiene, sus iniciales. */
+const avatar = (p, cls = '') => p?.photo ? `<img class="avatar ${cls}" src="${IMG(p.photo)}" alt="Foto de ${esc(p.name || '')}">`
+  : `<span class="avatar ini ${cls}" aria-hidden="true">${esc((p?.name || p?.email || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase())}</span>`;
+/** Botones para subir o quitar una foto de perfil; `url` es el endpoint (POST con la foto, DELETE para quitarla). */
+function photoButtons(box, url, has, done) {
+  box.innerHTML = `<label class="btn sm">${has ? 'Cambiar foto' : 'Subir foto'}<input type="file" accept="image/*" hidden></label>${has ? '<button class="btn sm danger" data-rmph>Quitar foto</button>' : ''}`;
+  box.querySelector('input').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { toast('Subiendo la foto…'); const r = await api(url, { method: 'POST', body: { image: await shrinkImage(f, 800) } }); toast('Foto guardada'); done(r); } catch (err) { toast(err.message, true); }
+  };
+  const rm = box.querySelector('[data-rmph]');
+  if (rm) rm.onclick = (e) => confirmInline(e.target, '¿Quitar la foto?', async () => {
+    try { const r = await api(url, { method: 'DELETE' }); toast('Foto quitada'); done(r); } catch (err) { toast(err.message, true); }
+  }, 'Sí, quitar');
+}
+function setWhoami() {
+  $('#whoami').innerHTML = ME.role === 'pro' ? `<a href="#perfil" class="who-link">${avatar(ME, 'sm')}<div>${esc(ME.name || ME.email)}<span>${esc(ME.role_label)}</span></div></a>` : `${esc(ME.name || ME.email)}<span>${esc(ME.role_label)}</span>`;
+}
+let profileMonth = '';
+async function viewMyProfile() {
+  profileMonth = profileMonth || monthKey();
+  const d = await api('/me/profile?month=' + profileMonth);
+  const p = d.pro, r = d.report, b = p.bank || {};
+  const dd = (v) => esc(v || '—');
+  const bankTxt = b.alias || b.cbu ? `<dl class="kv"><dt>Alias</dt><dd>${dd(b.alias)}</dd><dt>CBU / CVU</dt><dd>${dd(b.cbu)}</dd><dt>Titular</dt><dd>${dd(b.holder)}</dd><dt>Banco</dt><dd>${dd(b.bank)}</dd><dt>CUIT</dt><dd>${dd(b.cuit)}</dd></dl>`
+    : '<p class="muted small" style="margin:0">No cargaste una cuenta propia: las transferencias de tus turnos van a la cuenta de la casa.</p>';
+  $('#view').innerHTML = `<div class="profile-head card">
+      ${avatar(p, 'lg')}
+      <div class="ph-tx"><h1>${esc(p.name)}</h1><div class="sub">${esc(ME.role_label)}${p.specialty ? ' · ' + esc(p.specialty) : ''}</div>
+        <div class="actions" id="phBtns" style="margin-top:12px"></div></div>
+      <div class="ph-kpis"><div><b>${d.next}</b><span>turno${d.next === 1 ? '' : 's'} por venir</span></div><div><b>${d.services.length}</b><span>servicio${d.services.length === 1 ? '' : 's'}</span></div><div><b>${esc(payText(p.pay))}</b><span>forma de pago</span></div></div>
+    </div>
+    <div class="daynav" style="margin:14px 0"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="muted small" style="margin-left:6px">${esc(capF(monthLabel(r.month)))}</span></div>
+    ${commissionCards(r)}
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h2>Mis datos</h2><dl class="kv"><dt>Email</dt><dd>${dd(p.email)}</dd><dt>Celular</dt><dd>${dd(p.phone)}</dd><dt>DNI</dt><dd>${dd(p.dni)}</dd><dt>CUIT / CUIL</dt><dd>${dd(p.cuit)}</dd><dt>Cumpleaños</dt><dd>${p.birthday ? dateOnly(p.birthday) : '—'}</dd><dt>Dirección</dt><dd>${dd(p.address)}</dd><dt>Alias para cobrar</dt><dd>${dd(p.alias)}</dd></dl>
+        <p class="muted small" style="margin:12px 0 0">Para cambiar tus datos, pedíselo a Administración.</p></div>
+      <div class="grid" style="align-content:start">
+        <div class="card"><h2>Mis servicios</h2>${d.services.length ? `<ul class="plain">${d.services.map((s) => `<li><span>${esc(s.name)}</span><span class="muted small">${s.duration ? s.duration + ' min · ' : ''}${s.price ? fmt(s.price) : ''}</span></li>`).join('')}</ul>` : '<p class="muted small" style="margin:0">Todavía no tenés servicios asignados.</p>'}</div>
+        <div class="card"><h2>Cobro de señas</h2><dl class="kv"><dt>Mercado Pago</dt><dd>${p.has_mp ? '<span class="pill s-delivered">Conectado</span>' : '<span class="pill s-low">Sin conectar</span>'}</dd></dl>
+          <h3 class="small" style="margin:14px 0 6px">Cuenta para transferencias</h3>${bankTxt}</div>
+      </div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card">${commissionTable(r, true)}</div>
+      <div class="card"><h2>Accesos rápidos</h2><div class="actions"><a class="btn" href="#agenda">${isPro() ? 'Mi agenda' : 'Agenda'}</a>${isPro() ? '<a class="btn" href="#horarios">Mis días y horarios</a><a class="btn" href="#turnos">Mis turnos</a><a class="btn" href="#clientas">Mis clientas</a><a class="btn" href="#comisiones">Mis comisiones</a>' : `<a class="btn" href="#asesora/${p.id}">Mi ficha de asesora</a>`}</div></div>
+    </div>`;
+  photoButtons($('#phBtns'), '/me/photo', !!p.photo, (res) => { if (res.me) { ME = res.me; setWhoami(); } viewMyProfile(); });
+  $$('[data-m]').forEach((x) => (x.onclick = () => { profileMonth = x.dataset.m; viewMyProfile(); }));
+  $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
+}
+
 // ── Arranque ─────────────────────────────────────────────
 async function boot() {
   try {
     const r = await api('/me');
     ME = r.me;
     $('#login').hidden = true; $('#app').hidden = false;
-    $('#whoami').innerHTML = `${esc(ME.name || ME.email)}<span>${esc(ME.role_label)}</span>`;
+    setWhoami();
     SERVICES = null;
     PROS_CACHE = null;
     if (!isPro()) api('/dashboard').then((d) => { attention = d.attention.length + (d.transfers?.length || 0); renderNav(currentHash().split('/')[0] || 'agenda'); }).catch(() => {});
