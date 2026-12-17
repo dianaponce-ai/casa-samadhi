@@ -640,3 +640,9 @@ body.lb-on { overflow: hidden; }
 .drawer .time:hover { border-color: var(--oliva); }
 .drawer .fl input:focus, .drawer .fl textarea:focus { border-color: var(--oliva); }
 .plaque .pl-tag { color: var(--oliva); }
+
+/* Botón de Instagram en el pie */
+.ig-btn { display: inline-flex; align-items: center; gap: 10px; margin-top: 18px; padding: 11px 20px; border-radius: 999px; background: var(--oliva); color: var(--marfil); font-size: 11px; letter-spacing: .24em; text-transform: uppercase; transition: background .3s; }
+.ig-btn:hover { background: var(--oliva-osc); text-decoration: none !important; }
+.ig-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.ig-btn svg circle:last-child { fill: currentColor; stroke: none; }
