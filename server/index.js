@@ -157,12 +157,14 @@ app.use('/api', async (req, res, next) => {
     const out = await withState((st) => {
       // Quién está logueado se busca dentro del bloqueo, con los datos al día.
       const staff = p ? st.staff.find((u) => u.id === p.uid) : null;
+      // "Ver como asesora": la sesión guarda también quién de administración está mirando.
+      const viewer = p?.as ? st.staff.find((u) => u.id === p.as) || { id: p.as, missing: true } : null;
       const customer = pc ? (st.customers || []).find((c) => c.id === pc.cid) : null;
-      return handle(st, env, { method: req.method, path: '/api' + req.path, query: req.query, body: req.body, staff, customer });
+      return handle(st, env, { method: req.method, path: '/api' + req.path, query: req.query, body: req.body, staff, viewer, customer });
     }, write);
     // En Vercel: después de responder, manda a Nifty lo que cambió y corre las tareas pendientes.
     if (config.serverless) waitUntil(maintain(write).catch((e) => console.error('Tareas:', e.message)));
-    if (out.session !== undefined) setCookie(res, out.session ? sign({ uid: out.session.staff_id, exp: Math.floor(Date.now() / 1000) + AGE }) : '', out.session ? AGE : 0);
+    if (out.session !== undefined) setCookie(res, out.session ? sign({ uid: out.session.staff_id, ...(out.session.as ? { as: out.session.as } : {}), exp: Math.floor(Date.now() / 1000) + AGE }) : '', out.session ? AGE : 0);
     if (out.customerSession !== undefined) setCookie(res, out.customerSession ? sign({ cid: out.customerSession.customer_id, exp: Math.floor(Date.now() / 1000) + CAGE }) : '', out.customerSession ? CAGE : 0, CCOOKIE);
     res.status(out.status).json(out.body);
   } catch (e) { next(e); }

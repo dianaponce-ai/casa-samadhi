@@ -983,3 +983,27 @@ test('mi perfil: la asesora ve lo suyo y cambia su foto; administración tambié
   // Administración no tiene "Mi perfil" de asesora.
   await assert.rejects(call(st, env, 'GET', '/api/admin/me/profile', undefined, admin));
 });
+
+test('ver como asesora: administración mira el panel de una asesora, solo para mirar, y vuelve', async () => {
+  const st = bare(), env = makeEnv();
+  const admin = { id: 1, email: 'a@a.com', name: 'Admin', role: 'admin', password_hash: 'x$x' };
+  const pro = { id: 2, email: 't@t.com', name: 'Trini', role: 'pro', active: true, is_admin: true, services: [], pay: { type: 'comision', percent: 40, base: 0 } };
+  const rec = { id: 3, email: 'r@r.com', name: 'Rece', role: 'reception', password_hash: 'x$x' };
+  st.staff.push(admin, pro, rec); st.ids.staff = 3;
+  const req = (method, path, staff, viewer, body = {}) => handle(st, env, { method, path: '/api/admin' + path, query: {}, body, staff, viewer });
+  // Recepción no puede.
+  await assert.rejects(req('POST', '/pros/2/view-as', rec));
+  const r = await req('POST', '/pros/2/view-as', admin);
+  assert.deepEqual(r.session, { staff_id: 2, as: 1 });
+  // Ya como la asesora (aunque no tenga contraseña y sea administradora, se ve como asesora).
+  const me = await req('GET', '/me', pro, admin);
+  assert.equal(me.body.me.is_admin, false); assert.equal(me.body.me.viewing_as.by, 'Admin');
+  const dash = await req('GET', '/dashboard', pro, admin);
+  assert.equal(dash.status, 200); assert.ok(dash.body.month); // el inicio de la asesora
+  await assert.rejects(req('POST', '/me/photo', pro, admin, { image: 'x' }), /solo para mirar/);
+  // Si el que mira ya no es de administración, se corta.
+  await assert.rejects(req('GET', '/me', pro, rec));
+  const back = await req('POST', '/view-as/stop', pro, admin);
+  assert.deepEqual(back.session, { staff_id: 1 }); assert.equal(back.body.me.id, 1);
+  assert.ok(st.audit.some((a) => a.action === 'Miró el panel como Trini'));
+});

@@ -215,17 +215,18 @@ try { const raw = localStorage.getItem(KEY); st = raw ? JSON.parse(raw) : null; 
 if (!st || st.v !== C.STATE_VERSION) st = seedDemo();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
 save();
-let staffId = null, customerId = null;
-try { staffId = Number(sessionStorage.getItem(KEY + '-staff')) || null; customerId = Number(localStorage.getItem(KEY + '-cliente')) || null; } catch {}
+let staffId = null, customerId = null, viewerId = null;
+try { staffId = Number(sessionStorage.getItem(KEY + '-staff')) || null; viewerId = Number(sessionStorage.getItem(KEY + '-as')) || null; customerId = Number(localStorage.getItem(KEY + '-cliente')) || null; } catch {}
 
 async function call(path, { method = 'GET', body } = {}) {
   const [p, qs] = path.split('?');
   const query = Object.fromEntries(new URLSearchParams(qs || ''));
   const staff = st.staff.find((u) => u.id === staffId) || null;
+  const viewer = viewerId ? st.staff.find((u) => u.id === viewerId) || { id: viewerId, missing: true } : null;
   const customer = (st.customers || []).find((c) => c.id === customerId) || null;
   try {
-    const out = await C.handle(st, env, { method, path: p, query, body: body ? JSON.parse(JSON.stringify(body)) : {}, staff, customer });
-    if (out.session !== undefined) { staffId = out.session?.staff_id || null; try { sessionStorage.setItem(KEY + '-staff', staffId || ''); } catch {} }
+    const out = await C.handle(st, env, { method, path: p, query, body: body ? JSON.parse(JSON.stringify(body)) : {}, staff, viewer, customer });
+    if (out.session !== undefined) { staffId = out.session?.staff_id || null; viewerId = out.session?.as || null; try { sessionStorage.setItem(KEY + '-staff', staffId || ''); sessionStorage.setItem(KEY + '-as', viewerId || ''); } catch {} }
     if (out.customerSession !== undefined) { customerId = out.customerSession?.customer_id || null; try { localStorage.setItem(KEY + '-cliente', customerId || ''); } catch {} }
     if (method !== 'GET') save();
     return JSON.parse(JSON.stringify(out.body));
