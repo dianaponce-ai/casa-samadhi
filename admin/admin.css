@@ -373,7 +373,7 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
   :root:not([data-theme="dark"]) .side .whoami { background: rgba(255, 255, 255, .12); color: #fff; }
   :root:not([data-theme="dark"]) .side .whoami span { color: rgba(255, 255, 255, .7); }
   :root:not([data-theme="dark"]) .side-foot a:hover, :root:not([data-theme="dark"]) .side-foot button:hover { color: #fff; }
-  :root:not([data-theme="dark"]) .side .avatar.ini { background: #fff; }
+  :root:not([data-theme="dark"]) .side .whoami .avatar.ini { background: #fff; color: var(--oliva); font-size: 12px; letter-spacing: .04em; }
 }
 :root[data-theme="light"] .side { background: var(--oliva); color: #fff; border-right-color: var(--oliva-osc); }
 :root[data-theme="light"] .side .brand .s, :root[data-theme="light"] .side .nav-group, :root[data-theme="light"] .side-foot { color: rgba(255, 255, 255, .7); }
@@ -385,3 +385,9 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 .kpi.accent .l { color: color-mix(in srgb, var(--panel) 78%, transparent); }
 .card h2 { color: var(--oliva); }
 .page-head h1 { color: var(--oliva-osc); }
+
+/* Ver como asesora: cartel fijo abajo */
+.viewas { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 18px; border-radius: 999px; background: var(--dorado); color: #fff; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); font-size: 13px; max-width: calc(100vw - 24px); }
+.viewas .btn { background: #fff; color: var(--ink); border-color: #fff; border-radius: 999px; }
+@media (max-width: 600px) { .viewas { flex-direction: column; gap: 8px; border-radius: 14px; text-align: center; } }
+body.viewing .main { padding-top: 84px; }

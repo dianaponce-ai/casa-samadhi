@@ -1586,9 +1586,18 @@ export async function handle(st, env, req) {
     return { status: 200, body: { me: staffView(u) }, session: { staff_id: u.id } };
   }
   if (method === 'POST' && A[0] === 'logout') return { status: 200, body: { ok: true }, session: null };
-  const staff = req.staff;
-  if (!staff || staff.active === false || (staff.role === 'pro' && !staff.password_hash)) fail(401, 'Tu sesión venció. Volvé a entrar.');
-  if (method === 'GET' && A[0] === 'me' && !A[1]) return ok({ me: staffView(staff) });
+  // "Ver como asesora": se ve como asesora aunque también sea administradora.
+  const staff = req.viewer && req.staff?.is_admin ? { ...req.staff, is_admin: false } : req.staff;
+  // "Ver como asesora": alguien de administración mira el panel tal como lo ve una asesora, solo para mirar.
+  const viewer = req.viewer || null;
+  if (viewer) {
+    if (viewer.missing || viewer.active === false || !isAdminRole(viewer)) fail(401, 'Tu sesión venció. Volvé a entrar.');
+    if (method === 'POST' && A[0] === 'view-as' && A[1] === 'stop') return { status: 200, body: { me: staffView(viewer) }, session: { staff_id: viewer.id } };
+    if (!staff || staff.role !== 'pro') return { status: 200, body: { me: staffView(viewer) }, session: { staff_id: viewer.id } };
+    if (method !== 'GET') fail(403, `Estás viendo el panel como ${staff.name}: es solo para mirar. Tocá “Volver a mi usuario” para hacer cambios.`);
+  }
+  if (!staff || staff.active === false || (staff.role === 'pro' && !staff.password_hash && !viewer)) fail(401, 'Tu sesión venció. Volvé a entrar.');
+  if (method === 'GET' && A[0] === 'me' && !A[1]) return ok({ me: { ...staffView(staff), ...(viewer ? { viewing_as: { by: viewer.name || viewer.email } } : {}) } });
   // Mi perfil: cada asesora ve todo lo suyo y cambia su foto.
   if (A[0] === 'me' && (A[1] === 'profile' || A[1] === 'photo')) {
     const p = st.staff.find((u) => u.id === staff.id && u.role === 'pro');
@@ -2016,6 +2025,14 @@ export async function handle(st, env, req) {
   }
 
   // Asesoras: ficha, servicios que hace, forma de pago y liquidación de comisiones (solo administración).
+  if (A[0] === 'pros' && A[1] && A[2] === 'view-as' && method === 'POST') {
+    needAdmin(staff);
+    const p = st.staff.find((x) => x.id === Number(A[1]) && x.role === 'pro');
+    if (!p) fail(404, 'No encontramos esa asesora.');
+    if (p.active === false) fail(422, `${p.name} está dada de baja.`);
+    audit(st, env, staff, `Miró el panel como ${p.name}`, { pro_id: p.id });
+    return { status: 200, body: { me: { ...staffView(p), viewing_as: { by: staff.name || staff.email } } }, session: { staff_id: p.id, as: staff.id } };
+  }
   if (A[0] === 'pros' && A[1] && A[2] === 'photo' && (method === 'POST' || method === 'DELETE')) {
     needAdmin(staff);
     const p = st.staff.find((x) => x.id === Number(A[1]) && x.role === 'pro');

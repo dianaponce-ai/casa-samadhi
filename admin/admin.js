@@ -61,10 +61,10 @@ ROOT.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]
 // El menú de la izquierda, en tres secciones: Turnos, CRM y Administración.
 // El menú de la izquierda, en cuatro grupos.
 const NAV_GROUPS = [
-  ['Administración', [['resumen', 'Resumen'], ['caja', 'Caja y facturación'], ['ganancias', 'Ganancias y pérdidas'], ['asesoras', 'Asesoras de belleza'], ['historial', 'Historial de cambios']]],
+  ['Administración', [['resumen', 'Resumen'], ['caja', 'Caja y facturación'], ['ganancias', 'Ganancias y pérdidas'], ['historial', 'Historial de cambios']]],
   ['Turnos y servicios', [['agenda', 'Agenda'], ['turnos', 'Turnos'], ['servicios', 'Servicios'], ['horarios', 'Horarios y bloqueos'], ['giftcards', 'Gift cards'], ['eventos', 'Eventos']]],
   ['CRM', [['clientas', 'Clientas'], ['emails', 'Emails'], ['arrepentimientos', 'Arrepentimientos']]],
-  ['Configuración', [['configuracion', 'Configuración general'], ['usuarios', 'Usuarios']]],
+  ['Configuración', [['configuracion', 'Configuración general'], ['asesoras', 'Asesoras de belleza'], ['usuarios', 'Usuarios']]],
 ];
 const SECTIONS = NAV_GROUPS.flatMap(([, l]) => l);
 const ADMIN_ONLY = new Set(['configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias']);
@@ -74,8 +74,9 @@ const PRO_ALLOWED = new Set([...PRO_SECTIONS.map(([k]) => k), 'turno', 'clienta'
 let attention = 0;
 function renderNav(active) {
   const btn = ([k, l]) => `<button data-nav="${k}" ${k === active ? 'aria-current="page"' : ''}>${l}${k === 'resumen' && attention ? `<span class="count">${attention}</span>` : ''}</button>`;
-  if (isPro()) { $('#nav').innerHTML = PRO_SECTIONS.map(btn).join(''); return; }
-  $('#nav').innerHTML = (ME.role === 'pro' ? btn(['perfil', 'Mi perfil']) : '') + NAV_GROUPS.map(([g, l]) => { const items = l.filter(([k]) => isAdmin() || !ADMIN_ONLY.has(k)); return items.length ? `<div class="nav-group">${esc(g)}</div>${items.map(btn).join('')}` : ''; }).join('');
+  if (isPro()) $('#nav').innerHTML = PRO_SECTIONS.map(btn).join('');
+  else $('#nav').innerHTML = (ME.role === 'pro' ? btn(['perfil', 'Mi perfil']) : '') + NAV_GROUPS.map(([g, l]) => { const items = l.filter(([k]) => isAdmin() || !ADMIN_ONLY.has(k)); return items.length ? `<div class="nav-group">${esc(g)}</div>${items.map(btn).join('')}` : ''; }).join('');
+  $('#nav [aria-current]')?.scrollIntoView({ block: 'nearest' });
 }
 $('#nav').addEventListener('click', (e) => { const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav); });
 if (!EMBED) window.addEventListener('hashchange', route);
@@ -1107,7 +1108,7 @@ async function viewPro(id) {
   const d = await api(`/pros/${id}?month=${prosMonth}`);
   const p = d.pro, r = d.report;
   $('#view').innerHTML = `<div class="page-head"><div><a class="small" href="#asesoras">← Asesoras de belleza</a><div class="pro-title">${avatar(p, 'md')}<div><h1>${esc(p.name)}</h1><div class="actions" id="pPh" style="margin-top:6px"></div></div></div><div class="sub">${p.active ? '' : '<span class="pill s-cancelled">De baja</span> · '}${esc(p.specialty || 'Asesora')} · ${esc(payText(p.pay))}${p.has_access ? ` · entra como ${esc(p.email)}` : ' · sin acceso al panel'}${p.email ? ` · avisos a ${esc(p.email)}` : ' · <b>sin correo: no le llegan los avisos de sus turnos</b>'}</div></div>
-      <div class="actions"><button class="btn" id="pEdit">Editar</button><a class="btn" href="#turnos" id="pTurnos">Ver sus turnos</a><button class="btn danger" id="pDel">Borrar asesora</button></div></div>
+      <div class="actions">${p.active ? '<button class="btn" id="pViewAs">Ver como asesora</button>' : ''}<button class="btn" id="pEdit">Editar</button><a class="btn" href="#turnos" id="pTurnos">Ver sus turnos</a><button class="btn danger" id="pDel">Borrar asesora</button></div></div>
     <div id="pEd"></div>
     <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="t">${esc(capF(monthLabel(r.month)))}</span></div>
     ${commissionCards(r)}
@@ -1124,6 +1125,10 @@ async function viewPro(id) {
   $$('[data-m]').forEach((b) => (b.onclick = () => { prosMonth = b.dataset.m; viewPro(id); }));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   $('#pEdit').onclick = () => proForm($('#pEd'), p, d);
+  if ($('#pViewAs')) $('#pViewAs').onclick = async () => {
+    if (!p.has_access) toast(`${p.name} todavía no tiene contraseña: igual podés ver cómo le quedaría el panel.`);
+    try { const r = await api(`/pros/${p.id}/view-as`, { method: 'POST', body: {} }); switchUser(r.me, 'inicio'); } catch (err) { toast(err.message, true); }
+  };
   $('#pDel').onclick = (e) => {
     if (p.keep?.active || p.keep?.done) return toast(p.keep.active ? `${p.name} tiene ${p.keep.active} turno${p.keep.active === 1 ? '' : 's'} por venir: reasignalos o cancelalos antes de borrarla.` : `${p.name} tiene turnos realizados con comisión: para no perder ese historial, dala de baja desde Editar (destildá "Activa").`, true);
     confirmInline(e.target, `¿Borrar a ${p.name}? También se borra su usuario del panel.`, async () => {
@@ -1239,9 +1244,28 @@ async function viewMyProfile() {
       <div class="card">${commissionTable(r, true)}</div>
       <div class="card"><h2>Accesos rápidos</h2><div class="actions"><a class="btn" href="#agenda">${isPro() ? 'Mi agenda' : 'Agenda'}</a>${isPro() ? '<a class="btn" href="#horarios">Mis días y horarios</a><a class="btn" href="#turnos">Mis turnos</a><a class="btn" href="#clientas">Mis clientas</a><a class="btn" href="#comisiones">Mis comisiones</a>' : `<a class="btn" href="#asesora/${p.id}">Mi ficha de asesora</a>`}</div></div>
     </div>`;
-  photoButtons($('#phBtns'), '/me/photo', !!p.photo, (res) => { if (res.me) { ME = res.me; setWhoami(); } viewMyProfile(); });
+  if (!ME.viewing_as) photoButtons($('#phBtns'), '/me/photo', !!p.photo, (res) => { if (res.me) { ME = res.me; setWhoami(); } viewMyProfile(); });
   $$('[data-m]').forEach((x) => (x.onclick = () => { profileMonth = x.dataset.m; viewMyProfile(); }));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
+}
+
+// ── Ver como asesora ─────────────────────────────────────
+/** Cambia el usuario con el que se ve el panel y vuelve a dibujar todo. */
+function switchUser(me, to) {
+  ME = me; SERVICES = null; PROS_CACHE = null; profileMonth = '';
+  setWhoami(); renderViewAs();
+  if (currentHash() === to) route(); else navTo(to);
+}
+/** Cartel fijo mientras alguien de administración mira el panel como una asesora. */
+function renderViewAs() {
+  let bar = document.getElementById('viewAs');
+  document.body.classList.toggle('viewing', !!ME?.viewing_as);
+  if (!ME?.viewing_as) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'viewAs'; bar.className = 'viewas'; document.body.appendChild(bar); }
+  bar.innerHTML = `<span>Estás viendo el panel como <b>${esc(ME.name)}</b> · solo para mirar</span><button class="btn sm" id="vaStop">Volver a mi usuario</button>`;
+  bar.querySelector('#vaStop').onclick = async () => {
+    try { const r = await api('/view-as/stop', { method: 'POST', body: {} }); const back = ME.id; switchUser(r.me, `asesora/${back}`); } catch (err) { toast(err.message, true); }
+  };
 }
 
 // ── Arranque ─────────────────────────────────────────────
@@ -1250,7 +1274,7 @@ async function boot() {
     const r = await api('/me');
     ME = r.me;
     $('#login').hidden = true; $('#app').hidden = false;
-    setWhoami();
+    setWhoami(); renderViewAs();
     SERVICES = null;
     PROS_CACHE = null;
     if (!isPro()) api('/dashboard').then((d) => { attention = d.attention.length + (d.transfers?.length || 0); renderNav(currentHash().split('/')[0] || 'agenda'); }).catch(() => {});
