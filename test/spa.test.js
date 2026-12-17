@@ -1007,3 +1007,13 @@ test('ver como asesora: administración mira el panel de una asesora, solo para 
   assert.deepEqual(back.session, { staff_id: 1 }); assert.equal(back.body.me.id, 1);
   assert.ok(st.audit.some((a) => a.action === 'Miró el panel como Trini'));
 });
+
+test('turnero: cada servicio trae sus asesoras con foto para elegir', async () => {
+  const st = bare(), env = makeEnv();
+  const svc = st.services.find((s) => s.mode === 'online');
+  st.staff.push({ id: 2, name: 'Trini', role: 'pro', active: true, services: [svc.id], photo: 'uploads/asesora-1.webp', specialty: 'Head spa', mp_token: 'SECRETO' });
+  const site = await call(st, env, 'GET', '/api/site');
+  const s = site.services.find((x) => x.id === svc.id);
+  assert.deepEqual(s.pros, [{ id: 2, name: 'Trini', photo: 'uploads/asesora-1.webp', specialty: 'Head spa' }]);
+  assert.ok(!JSON.stringify(site).includes('SECRETO'));
+});
