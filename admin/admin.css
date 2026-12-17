@@ -391,3 +391,15 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 .viewas .btn { background: #fff; color: var(--ink); border-color: #fff; border-radius: 999px; }
 @media (max-width: 600px) { .viewas { flex-direction: column; gap: 8px; border-radius: 14px; text-align: center; } }
 body.viewing .main { padding-top: 84px; }
+
+/* Formularios: cada columna arranca arriba (sin estirar campos ni botones) */
+.form { align-content: start; }
+.form .grid > .form { align-content: start; }
+.seg button[aria-pressed="true"] { background: var(--oliva); color: #fff; border-color: var(--oliva); }
+/* Ficha de asesora: secciones separadas */
+#pfCard .h3 { padding-top: 14px; margin-top: 4px; border-top: 1px solid var(--line); color: var(--oliva); }
+#pfCard .form > .h3:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+#pfCard .check { font-size: 13px; }
+#pfCard #pf_type { margin: 0; }
+#pfCard #pf_example { background: var(--oliva-2); border-radius: 8px; padding: 10px 12px; margin: 0; color: var(--ink); }
+#pfCard #pf_example:empty { display: none; }
