@@ -31,7 +31,9 @@ const rest = (b) => Math.max(0, b.price - (b.deposit_paid || 0) - (b.gift_applie
 const PAY = { mp: 'Mercado Pago', transfer: 'Transferencia', local: 'En la casa', gift: 'Gift card' };
 const hhmm = (s) => String(s || '').slice(11);
 /** Agregar al calendario: Google y .ics (Apple, Outlook). */
-const calBox = (c) => (c?.google ? `<p style="font-size:13px;margin:16px 0 0">📅 Agregalo a tu calendario: <a href="${esc(c.google)}" style="color:#4c5a3d">Google Calendar</a> · <a href="${esc(c.ics)}" style="color:#4c5a3d">Apple / Outlook (.ics)</a></p>` : '');
+const calBox = (c) => (c?.google ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:18px 0 0"><tr><td style="font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#6d675d;padding:0 0 8px">Agendá tu turno</td></tr><tr><td>`
+  + `<a href="${esc(c.google)}" style="display:inline-block;background:#4c5a3d;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:999px;font-size:13px;margin:0 6px 6px 0">📅 Agregar a Google Calendar</a>`
+  + `<a href="${esc(c.ics)}" style="display:inline-block;border:1px solid #4c5a3d;color:#4c5a3d;text-decoration:none;padding:11px 20px;border-radius:999px;font-size:13px;margin:0 0 6px">Apple / Outlook</a></td></tr></table>` : '');
 function bookingRows(b, { contact = false } = {}) {
   const many = b.items?.length > 1;
   return rows([
