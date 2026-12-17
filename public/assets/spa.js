@@ -198,12 +198,12 @@ function renderSections() {
   // Botones de consultas de cada sección (el número se cambia en el panel; sin número, el botón no aparece).
   for (const [ids, num, txt] of [[['#waHeadspa', '#waHeadspa2'], S.headspaConsultas, 'Hola! Tengo una consulta sobre head spa.'], [['#waMani', '#waMani2'], S.maniConsultas, 'Hola! Tengo una consulta sobre manicuría.']])
     for (const id of ids) { const a = $(id); if (!a) continue; a.hidden = !num; if (num) { a.href = wa(num, txt); a.querySelector('[data-num]').textContent = num; } }
+  const ig = $('#footIg'); if (ig) { ig.hidden = !S.instagram; if (S.instagram) ig.href = `https://www.instagram.com/${encodeURIComponent(S.instagram)}/`; }
   $('#footContact').innerHTML = [
     `<li><a href="${maps}" target="_blank" rel="noopener">${esc(S.address)}<br>${esc(S.city)}</a></li>`,
     `<li><a href="${wa(S.whatsapp)}" target="_blank" rel="noopener">WhatsApp · ${esc(S.whatsapp)}</a></li>`,
     S.headspaConsultas ? `<li><a href="${wa(S.headspaConsultas, 'Hola! Tengo una consulta sobre head spa.')}" target="_blank" rel="noopener">Consultas Head Spa · ${esc(S.headspaConsultas)}</a></li>` : '',
     S.maniConsultas ? `<li><a href="${wa(S.maniConsultas, 'Hola! Tengo una consulta sobre manicuría.')}" target="_blank" rel="noopener">Consultas Manicuría · ${esc(S.maniConsultas)}</a></li>` : '',
-    `<li><a href="https://instagram.com/${esc(S.instagram)}" target="_blank" rel="noopener">Instagram · @${esc(S.instagram)}</a></li>`,
     S.email ? `<li><a href="mailto:${esc(S.email)}">${esc(S.email)}</a></li>` : '',
   ].join('');
   $('#mnav').innerHTML = `<div class="caps" style="color:var(--suave)">Menú</div>
