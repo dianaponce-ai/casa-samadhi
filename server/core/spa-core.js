@@ -928,12 +928,27 @@ const auditView = (a) => ({ ...a, role_label: ROLES[a.role] || '' });
 // ── Panel: helpers ───────────────────────────────────────
 const needAdmin = (staff) => { if (!isAdminRole(staff)) fail(403, 'Esta sección es solo para administración.'); };
 const roleLabel = (u) => (u.role === 'pro' && u.is_admin ? `${ROLES.pro} · ${ROLES.admin}` : ROLES[u.role]);
-const staffView = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, is_admin: u.role === 'pro' && !!u.is_admin, role_label: roleLabel(u), created_at: u.created_at, has_password: !!u.password_hash });
+const staffView = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, is_admin: u.role === 'pro' && !!u.is_admin, role_label: roleLabel(u), created_at: u.created_at, has_password: !!u.password_hash, photo: u.role === 'pro' ? u.photo || '' : '' });
 const PRO_FIELDS = ['phone', 'dni', 'cuit', 'birthday', 'address', 'alias', 'specialty', 'notes'];
 const proView = (st, u) => ({ id: u.id, name: u.name, email: u.email || '', role: u.role, is_admin: !!u.is_admin, active: u.active !== false, has_access: !!u.password_hash, created_at: u.created_at,
   ...Object.fromEntries(PRO_FIELDS.map((k) => [k, u[k] || ''])), services: u.services || [], pay: { ...payOf(u), label: PAY_TYPES[payOf(u).type] },
   service_names: (u.services || []).map((id) => st.services.find((s) => s.id === id)?.name).filter(Boolean), color: u.color || '', keep: proKeep(st, u),
-  has_mp: !!u.mp_token, bank: Object.fromEntries(BANK_FIELDS.map((k) => [k, u.bank?.[k] || ''])) });
+  has_mp: !!u.mp_token, bank: Object.fromEntries(BANK_FIELDS.map((k) => [k, u.bank?.[k] || ''])), photo: u.photo || '' });
+/** Cambia (o quita, sin imagen) la foto de perfil de una asesora. */
+async function setProPhoto(env, p, image) {
+  if (image && !env.saveImage) fail(501, 'Este servidor no puede guardar fotos.');
+  const old = p.photo;
+  p.photo = image ? await env.saveImage(image, 'asesora') : '';
+  if (old) await env.deleteImage?.(old);
+  return p.photo;
+}
+/** Todo lo de una asesora para "Mi perfil": sus datos, servicios, forma de pago, cuentas y el mes. */
+function myProfile(st, env, p, month) {
+  const svcs = (p.services || []).map((id) => st.services.find((s) => s.id === id)).filter(Boolean)
+    .map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, duration: s.duration, price: s.price }));
+  return { pro: proView(st, p), services: svcs, report: commissionReport(st, env, p.id, month),
+    next: st.bookings.filter((b) => b.pro_id === p.id && ACTIVE.includes(b.status) && b.start >= msToLocal(env.now())).length };
+}
 /** Lo que impide borrar a una asesora: turnos por venir y turnos realizados (con comisión). */
 const proKeep = (st, p) => ({ active: st.bookings.filter((b) => b.pro_id === p.id && ACTIVE.includes(b.status)).length, done: st.bookings.filter((b) => b.pro_id === p.id && ['completed', 'no_show'].includes(b.status)).length });
 async function proInput(st, env, body, prev = null) {
@@ -1573,7 +1588,20 @@ export async function handle(st, env, req) {
   if (method === 'POST' && A[0] === 'logout') return { status: 200, body: { ok: true }, session: null };
   const staff = req.staff;
   if (!staff || staff.active === false || (staff.role === 'pro' && !staff.password_hash)) fail(401, 'Tu sesión venció. Volvé a entrar.');
-  if (method === 'GET' && A[0] === 'me') return ok({ me: staffView(staff) });
+  if (method === 'GET' && A[0] === 'me' && !A[1]) return ok({ me: staffView(staff) });
+  // Mi perfil: cada asesora ve todo lo suyo y cambia su foto.
+  if (A[0] === 'me' && (A[1] === 'profile' || A[1] === 'photo')) {
+    const p = st.staff.find((u) => u.id === staff.id && u.role === 'pro');
+    if (!p) fail(404, 'Tu usuario no es de una asesora.');
+    const month = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : dayKey(localNow(env)).slice(0, 7);
+    if (method === 'GET' && A[1] === 'profile') return ok(myProfile(st, env, p, month));
+    if (A[1] === 'photo' && (method === 'POST' || method === 'DELETE')) {
+      if (method === 'POST' && !body.image) fail(422, 'Elegí una foto.');
+      await setProPhoto(env, p, method === 'POST' ? body.image : '');
+      audit(st, env, p, method === 'POST' ? 'Cambió su foto de perfil' : 'Quitó su foto de perfil');
+      return ok({ ...myProfile(st, env, p, month), me: staffView(p) });
+    }
+  }
   // Las asesoras solo ven sus turnos, sus servicios y sus comisiones.
   // (salvo la que también es administradora: esa ve todo).
   if (staff.role === 'pro' && !staff.is_admin) return ok(await proRoute(st, env, method, A, q, body, staff));
@@ -1988,6 +2016,15 @@ export async function handle(st, env, req) {
   }
 
   // Asesoras: ficha, servicios que hace, forma de pago y liquidación de comisiones (solo administración).
+  if (A[0] === 'pros' && A[1] && A[2] === 'photo' && (method === 'POST' || method === 'DELETE')) {
+    needAdmin(staff);
+    const p = st.staff.find((x) => x.id === Number(A[1]) && x.role === 'pro');
+    if (!p) fail(404, 'No encontramos esa asesora.');
+    if (method === 'POST' && !body.image) fail(422, 'Elegí una foto.');
+    await setProPhoto(env, p, method === 'POST' ? body.image : '');
+    audit(st, env, staff, `${method === 'POST' ? 'Cambió' : 'Quitó'} la foto de ${p.name}`, { pro_id: p.id });
+    return ok({ pro: proView(st, p) });
+  }
   if (A[0] === 'pros' && A[1] && A[2] === 'schedule') {
     needAdmin(staff);
     const p = prosAll(st).find((x) => x.id === Number(A[1]));

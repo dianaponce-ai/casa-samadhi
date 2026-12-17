@@ -340,3 +340,48 @@ table.prosw th:first-child, table.prosw td:first-child { text-align: left; }
 .conf { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #fbeee0; border: 1px solid #e7c9a2; font-size: 13px; }
 .conf ul { margin: 6px 0 0; padding-left: 18px; }
 @media (max-width: 700px) { .wk-row { grid-template-columns: 1fr; gap: 6px; } .wk-ref { white-space: normal; } }
+
+/* ── Fotos de perfil y "Mi perfil" ────────────── */
+.avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; display: inline-grid; place-items: center; background: var(--oliva-2); color: var(--oliva); font-weight: 500; letter-spacing: .04em; }
+.avatar.sm { width: 34px; height: 34px; font-size: 12px; }
+.avatar.md { width: 64px; height: 64px; font-size: 20px; }
+.avatar.lg { width: 112px; height: 112px; font-size: 34px; border: 4px solid var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.who-link { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
+.who-link div { display: grid; gap: 2px; min-width: 0; }
+.pro-title { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+.pro-title h1 { margin: 0; }
+.profile-head { display: grid; grid-template-columns: auto 1fr auto; gap: 22px; align-items: center; padding: 24px; }
+.profile-head h1 { font-family: var(--display); font-weight: 400; font-size: 38px; margin: 0; line-height: 1; }
+.profile-head .sub { color: var(--muted); margin-top: 6px; }
+.ph-kpis { display: flex; gap: 10px; flex-wrap: wrap; }
+.ph-kpis div { display: grid; gap: 2px; padding: 10px 14px; border-radius: 10px; background: var(--oliva-2); min-width: 110px; }
+.ph-kpis b { font-weight: 500; font-size: 15px; color: var(--oliva); }
+.ph-kpis span { font-size: 11px; color: var(--muted); }
+ul.plain { list-style: none; margin: 0; padding: 0; display: grid; }
+ul.plain li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+ul.plain li:first-child { border-top: 0; padding-top: 0; }
+@media (max-width: 760px) { .profile-head { grid-template-columns: auto 1fr; } .ph-kpis { grid-column: 1 / -1; } .avatar.lg { width: 84px; height: 84px; font-size: 26px; } }
+
+/* ── Verde oliva y blanco (tema claro) ─────────── */
+:root:not([data-theme="dark"]) { --panel: #ffffff; --bg: #f5f2ea; --oliva-osc: #3b4630; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --panel: #201f1c; --bg: #171614; --oliva-osc: var(--ink); } }
+@media not (prefers-color-scheme: dark) {
+  :root:not([data-theme="dark"]) .side { background: var(--oliva); color: #fff; border-right-color: var(--oliva-osc); }
+  :root:not([data-theme="dark"]) .side .brand .s, :root:not([data-theme="dark"]) .side .nav-group, :root:not([data-theme="dark"]) .side-foot { color: rgba(255, 255, 255, .7); }
+  :root:not([data-theme="dark"]) .side nav button:hover { background: rgba(255, 255, 255, .12); }
+  :root:not([data-theme="dark"]) .side nav button[aria-current="page"] { background: #fff; color: var(--oliva); font-weight: 500; }
+  :root:not([data-theme="dark"]) .side .whoami { background: rgba(255, 255, 255, .12); color: #fff; }
+  :root:not([data-theme="dark"]) .side .whoami span { color: rgba(255, 255, 255, .7); }
+  :root:not([data-theme="dark"]) .side-foot a:hover, :root:not([data-theme="dark"]) .side-foot button:hover { color: #fff; }
+  :root:not([data-theme="dark"]) .side .avatar.ini { background: #fff; }
+}
+:root[data-theme="light"] .side { background: var(--oliva); color: #fff; border-right-color: var(--oliva-osc); }
+:root[data-theme="light"] .side .brand .s, :root[data-theme="light"] .side .nav-group, :root[data-theme="light"] .side-foot { color: rgba(255, 255, 255, .7); }
+:root[data-theme="light"] .side nav button:hover { background: rgba(255, 255, 255, .12); }
+:root[data-theme="light"] .side nav button[aria-current="page"] { background: #fff; color: var(--oliva); font-weight: 500; }
+:root[data-theme="light"] .side .whoami { background: rgba(255, 255, 255, .12); color: #fff; }
+:root[data-theme="light"] .side .whoami span { color: rgba(255, 255, 255, .7); }
+.btn.primary, .kpi.accent, .tabs button.on { background: var(--oliva); border-color: var(--oliva); color: var(--panel); }
+.kpi.accent .l { color: color-mix(in srgb, var(--panel) 78%, transparent); }
+.card h2 { color: var(--oliva); }
+.page-head h1 { color: var(--oliva-osc); }
