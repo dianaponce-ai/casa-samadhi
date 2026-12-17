@@ -44,6 +44,9 @@ const px = (ev, data) => { try { window.fbq?.('track', ev, data); } catch {} gev
 const pxc = (ev, data) => { try { window.fbq?.('trackCustom', ev, data); } catch {} gev(ev, data); };
 // Una sola vez por gift card en este navegador (para no contar dos veces si vuelven a abrir el link).
 const pxOnce = (key, ev, data) => { try { const k = 'px:' + key; if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch {} px(ev, data); };
+/** Foto redonda de la asesora (o sus iniciales; un ícono para "sin preferencia"). */
+const proFace = (p) => p.any ? '<span class="face any" aria-hidden="true">✦</span>'
+  : p.photo ? `<img class="face" src="${MEDIA(p.photo)}" alt="" loading="lazy">` : `<span class="face" aria-hidden="true">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase())}</span>`;
 const MEDIA = window.__CASA_MEDIA || ((u) => (/^https?:\/\//.test(u) ? u : '/' + String(u || '').replace(/^\//, '')));
 const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const DAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -429,7 +432,8 @@ function renderBooking(open = false) {
     const slots = freeSlots(day);
     const pros = s.pros || [];
     body = `<div class="sel-sum"><span class="n">${esc(svcName(s))}</span><span class="w">${durTxt(s.duration)} · ${fmt(s.price)}</span><button class="link-btn" data-step="1" style="justify-self:start;margin-top:4px">Cambiar servicio</button></div>
-      ${pros.length > 1 ? `<div class="step-t">¿Con quién?</div><div class="times pros">${[{ id: 0, name: 'Cualquiera' }, ...pros].map((p) => `<button class="time" data-pro="${p.id}" aria-pressed="${(bk.pro || 0) === p.id}">${esc(p.name)}</button>`).join('')}</div>` : pros.length === 1 ? `<p class="note" style="margin-top:12px">Te atiende ${esc(pros[0].name)}.</p>` : ''}
+      ${pros.length > 1 ? `<div class="step-t">Elegí con quién atenderte</div><div class="pro-pick">${[{ id: 0, name: 'Sin preferencia', any: true }, ...pros].map((p) => `<button class="pro-card" data-pro="${p.id}" aria-pressed="${(bk.pro || 0) === p.id}">${proFace(p)}<span class="pn">${esc(p.name)}</span>${p.any ? '<span class="ps">La primera libre</span>' : p.specialty ? `<span class="ps">${esc(p.specialty)}</span>` : ''}</button>`).join('')}</div>`
+        : pros.length === 1 ? `<div class="step-t">Te atiende</div><div class="pro-one">${proFace(pros[0])}<div><span class="pn">${esc(pros[0].name)}</span>${pros[0].specialty ? `<span class="ps">${esc(pros[0].specialty)}</span>` : ''}</div></div>` : ''}
       ${adding ? `<div class="step-t">Día</div><p class="note">${esc(cap(dayLabel(lockDate()).long))}: los servicios de una misma reserva son el mismo día.</p>`
       : `<div class="step-t">Elegí el día</div>
       ${bk.loading && !bk.days.length ? '<div class="spinner"></div>' : `<div class="daystrip" id="dayStrip">${bk.days.map((d) => { const l = dayLabel(d.date); const n = freeSlots(d).length; return `<button class="day" data-day="${d.date}" ${n ? '' : 'disabled'} aria-pressed="${d.date === bk.date}" aria-label="${esc(l.long)}${n ? '' : ', sin turnos'}"><span class="w">${l.w}</span><span class="d">${l.d}</span><span class="mo">${MONTHS[l.m - 1]}</span></button>`; }).join('')}${bk.days.length && bk.days.at(-1).date < bk.maxDate ? `<button class="day" data-more><span class="w">más</span><span class="d">+</span><span class="mo">días</span></button>` : ''}</div>`}`}

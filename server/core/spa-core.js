@@ -442,7 +442,7 @@ const MAX_WORKS_PUBLIC = 8; // la web muestra hasta 8 (el celular, hasta 4)
 export const MAX_WORKS = 24;
 const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: s.price_transfer ?? null, mode: s.mode, image: s.image,
   works: (s.works || []).slice(0, MAX_WORKS_PUBLIC).map((w) => ({ id: w.id, after: w.after, before: w.before || '' })), featured: !!s.featured,
-  pros: prosFor(st, s).map((p) => ({ id: p.id, name: p.name })) });
+  pros: prosFor(st, s).map((p) => ({ id: p.id, name: p.name, photo: p.photo || '', specialty: p.specialty || '' })) });
 // ── Cuenta que cobra la seña ─────────────────────────────
 // Cada asesora puede tener su Mercado Pago y su cuenta para transferencias: la seña de un turno suyo va ahí.
 // Si no los tiene cargados (o la reserva tiene servicios con asesoras distintas), cobra la cuenta de la casa.
