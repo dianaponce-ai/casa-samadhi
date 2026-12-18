@@ -103,7 +103,7 @@ async function services() { if (!SERVICES) { const r = await api('/services'); S
 let agendaPro = '';
 async function viewAgenda(date) {
   date = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : todayKey();
-  const [a, svcs] = await Promise.all([api('/agenda?date=' + date + (agendaPro && !isPro() ? '&pro=' + agendaPro : '')), isPro() ? Promise.resolve([]) : services()]);
+  const a = await api('/agenda?date=' + date + (agendaPro && !isPro() ? '&pro=' + agendaPro : ''));
   const open = a.hours.length ? Math.min(...a.hours.map((w) => toMin(w.from))) : 9 * 60;
   const close = a.hours.length ? Math.max(...a.hours.map((w) => toMin(w.to))) : 19 * 60;
   const first = Math.min(open, ...a.bookings.map((b) => toMin(b.start.slice(11)))), last = Math.max(close, ...a.bookings.map((b) => toMin(b.start.slice(11)) + b.duration));
@@ -115,7 +115,7 @@ async function viewAgenda(date) {
   const resources = cols.length ? cols : a.resources.slice(0, 1);
   $('#view').innerHTML = `
     <div class="page-head"><div><h1>${isPro() ? 'Mi agenda' : 'Agenda'}</h1><div class="sub">${active.length} turno${active.length === 1 ? '' : 's'} · ${a.hours.length ? a.hours.map((w) => `${w.from} a ${w.to}`).join(' y ') : 'cerrado'}</div></div>
-      <div class="actions">${isPro() ? '' : `${a.pros?.length ? `<select id="agPro" aria-label="Asesora"><option value="">Todas las asesoras</option>${a.pros.map((p) => `<option value="${p.id}" ${String(p.id) === agendaPro ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}<button class="btn primary" id="newBk">Cargar turno</button>`}</div></div>
+      <div class="actions">${isPro() ? '' : `${a.pros?.length ? `<select id="agPro" aria-label="Asesora"><option value="">Todas las asesoras</option>${a.pros.map((p) => `<option value="${p.id}" ${String(p.id) === agendaPro ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}`}<button class="btn primary" id="newBk">Cargar turno</button></div></div>
     <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-d="${addDay(date, -1)}">← Anterior</button><button class="btn sm" data-d="${todayKey()}">Hoy</button><button class="btn sm" data-d="${addDay(date, 1)}">Siguiente →</button><input type="date" id="agDate" value="${date}"><span class="t">${esc(capF(longDay(date)))}</span></div>
     <div id="bkForm"></div>
     <div class="agenda" style="--cols:${resources.length};--h:${y(to)}px;--hour:${60 * PX}px">
@@ -135,36 +135,63 @@ async function viewAgenda(date) {
   $('#agDate').onchange = (e) => e.target.value && navTo('agenda/' + e.target.value);
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   if ($('#agPro')) $('#agPro').onchange = (e) => { agendaPro = e.target.value; viewAgenda(date); };
-  if ($('#newBk')) $('#newBk').onclick = () => manualBooking($('#bkForm'), date, svcs);
+  $('#newBk').onclick = () => openManualBooking($('#bkForm'), date);
 }
-function manualBooking(box, date, svcs) {
+/** Botón "Cargar turno": abre el formulario en `box` (agenda, turnos o ficha de la clienta). */
+async function openManualBooking(box, date = todayKey(), client = {}) {
+  manualBooking(box, date, await services(), client);
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function manualBooking(box, date, svcs, client = {}) {
+  const list = svcs.filter((s) => s.duration > 0);
+  if (!list.length) { box.innerHTML = `<div class="card" style="margin-bottom:14px"><p class="muted">${isPro() ? 'Todavía no tenés servicios asignados. Pedile a administración que te los cargue.' : 'No hay servicios con duración para cargar turnos.'}</p></div>`; return; }
+  const svcOpts = list.map((s) => `<option value="${s.id}">${esc(s.name)}${s.tag && s.category === 'manicuria' ? ` · ${esc(s.tag)}` : ''} (${s.duration} min)</option>`).join('');
+  const itemRow = (i) => `<div class="row mItem"><label class="fl"><span>Servicio${i ? ` ${i + 1}` : ''}</span><select class="mSvc">${svcOpts}</select></label>
+      ${isPro() ? '' : '<label class="fl"><span>Asesora</span><select class="mPro"><option value="">La que esté libre</option></select></label>'}
+      <label class="fl"><span>Hora</span><select class="mTime"></select></label><div class="fl" style="align-self:end${i ? '' : ';visibility:hidden'}"><button type="button" class="btn mDelItem" ${i ? '' : 'tabindex="-1" aria-hidden="true"'}>Quitar</button></div></div>`;
   box.innerHTML = `<div class="card form" style="margin-bottom:14px"><h2>Cargar turno (WhatsApp, teléfono o en la casa)</h2>
-    <div class="row"><label class="fl"><span>Servicio</span><select id="mSvc">${svcs.filter((s) => s.duration > 0).map((s) => `<option value="${s.id}">${esc(s.name)}${s.tag && s.category === 'manicuria' ? ` · ${esc(s.tag)}` : ''} (${s.duration} min)</option>`).join('')}</select></label>
-      <label class="fl"><span>Asesora</span><select id="mPro"><option value="">La que esté libre</option></select></label></div>
-    <div class="row"><label class="fl"><span>Día</span><input type="date" id="mDate" value="${date}"></label><label class="fl"><span>Hora</span><select id="mTime"></select></label></div>
-    <div class="row"><label class="fl"><span>Nombre</span><input id="mName"></label><label class="fl"><span>Teléfono</span><input id="mPhone" inputmode="tel"></label><label class="fl"><span>Email (opcional)</span><input id="mEmail" type="email"></label></div>
+    <div class="row"><label class="fl"><span>Día</span><input type="date" id="mDate" value="${date}"></label></div>
+    <div id="mItems">${itemRow(0)}</div>
+    <div class="actions" style="margin:-4px 0 10px"><button type="button" class="btn" id="mAddItem">+ Agregar otro servicio</button><span class="help">Para la misma clienta, el mismo día (por ejemplo head spa + manicuría).</span></div>
+    <div class="row"><label class="fl"><span>Nombre</span><input id="mName" value="${esc(client.name || '')}"></label><label class="fl"><span>Teléfono</span><input id="mPhone" inputmode="tel" value="${esc(client.phone || '')}"></label><label class="fl"><span>Email (opcional)</span><input id="mEmail" type="email" value="${esc(client.email || '')}"></label></div>
     <div class="row"><label class="fl"><span>Seña recibida ($)</span><input id="mDep" type="number" min="0" value="0"></label><label class="fl"><span>Cómo pagó la seña</span><select id="mPay"><option value="local">En la casa (efectivo o posnet)</option><option value="transfer">Transferencia</option><option value="mp">Mercado Pago</option></select></label><label class="fl"><span>Notas</span><input id="mNotes"></label></div>
     <label class="check"><input type="checkbox" id="mNotify"> Mandarle la confirmación por email</label>
     <label class="check"><input type="checkbox" id="mForce"> Cargar igual aunque el horario esté ocupado o fuera de horario</label>
     <p class="err" id="mErr"></p>
     <div class="actions"><button class="btn primary" id="mSave">Guardar turno</button><button class="btn" id="mCancel">Cancelar</button></div></div>`;
-  let lastSvc = null;
-  const loadTimes = async () => {
-    const r = await api(`/slots?service=${$('#mSvc').value}&date=${$('#mDate').value}&pro=${$('#mPro').value}`);
-    if (lastSvc !== $('#mSvc').value) {
-      lastSvc = $('#mSvc').value;
-      $('#mPro').innerHTML = `<option value="">${r.pros.length ? 'La que esté libre' : 'Sin asesora asignada'}</option>${r.pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
-    }
-    $('#mTime').innerHTML = r.slots.length ? r.slots.map((t) => `<option>${t}</option>`).join('') : '<option value="">Sin horarios libres</option>';
-    if (!r.slots.length) $('#mTime').insertAdjacentHTML('beforeend', Array.from({ length: 24 }, (_, i) => `<option>${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}</option>`).join(''));
+  const loadTimes = async (row, svcChanged) => {
+    const sel = (c) => row.querySelector(c);
+    const r = await api(`/slots?service=${sel('.mSvc').value}&date=${$('#mDate').value}&pro=${sel('.mPro')?.value || ''}`);
+    if (svcChanged && sel('.mPro')) sel('.mPro').innerHTML = `<option value="">${r.pros.length ? 'La que esté libre' : 'Sin asesora asignada'}</option>${r.pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
+    const prev = sel('.mTime').value;
+    sel('.mTime').innerHTML = r.slots.length ? r.slots.map((t) => `<option>${t}</option>`).join('') : '<option value="">Sin horarios libres</option>';
+    if (!r.slots.length) sel('.mTime').insertAdjacentHTML('beforeend', Array.from({ length: 24 }, (_, i) => `<option>${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}</option>`).join(''));
+    if (prev && [...sel('.mTime').options].some((o) => o.value === prev)) sel('.mTime').value = prev;
   };
-  $('#mSvc').onchange = loadTimes; $('#mDate').onchange = loadTimes; $('#mPro').onchange = loadTimes; loadTimes();
+  const wire = (row) => {
+    row.querySelector('.mSvc').onchange = () => loadTimes(row, true);
+    if (row.querySelector('.mPro')) row.querySelector('.mPro').onchange = () => loadTimes(row, false);
+    const del = row.querySelector('.mDelItem');
+    if (row.previousElementSibling) del.onclick = () => row.parentNode.removeChild(row);
+    loadTimes(row, true);
+  };
+  wire($('#mItems .mItem'));
+  let n = 1;
+  $('#mAddItem').onclick = () => {
+    if ($$('#mItems .mItem').length >= 6) return toast('Hasta 6 servicios por turno');
+    $('#mItems').insertAdjacentHTML('beforeend', itemRow(n++));
+    wire($('#mItems .mItem:last-child'));
+  };
+  $('#mDate').onchange = () => $$('#mItems .mItem').forEach((row) => loadTimes(row, false));
   $('#mCancel').onclick = () => (box.innerHTML = '');
   $('#mSave').onclick = async () => {
     $('#mErr').textContent = '';
+    const items = $$('#mItems .mItem').map((row) => ({ service_id: Number(row.querySelector('.mSvc').value), pro_id: Number(row.querySelector('.mPro')?.value) || null, time: row.querySelector('.mTime').value }));
     try {
-      const r = await api('/bookings', { method: 'POST', body: { service_id: Number($('#mSvc').value), pro_id: Number($('#mPro').value) || null, date: $('#mDate').value, time: $('#mTime').value, name: $('#mName').value, phone: $('#mPhone').value, email: $('#mEmail').value, deposit_paid: $('#mDep').value, pay_method: $('#mPay').value, notes: $('#mNotes').value, notify: $('#mNotify').checked, force: $('#mForce').checked } });
-      toast(`Turno ${r.booking.code} cargado${r.booking.pro_name ? ` con ${r.booking.pro_name}` : ''}`); navTo('agenda/' + $('#mDate').value);
+      const r = await api('/bookings', { method: 'POST', body: { items, date: $('#mDate').value, name: $('#mName').value, phone: $('#mPhone').value, email: $('#mEmail').value, deposit_paid: $('#mDep').value, pay_method: $('#mPay').value, notes: $('#mNotes').value, notify: $('#mNotify').checked, force: $('#mForce').checked } });
+      const its = r.booking.items || [r.booking];
+      toast(its.length > 1 ? `${its.length} turnos cargados (${its.map((b) => b.code).join(', ')})` : `Turno ${r.booking.code} cargado${r.booking.pro_name ? ` con ${r.booking.pro_name}` : ''}`);
+      navTo('agenda/' + $('#mDate').value);
     } catch (e) { $('#mErr').textContent = e.message; }
   };
 }
@@ -276,7 +303,7 @@ let PROS_CACHE = null;
 async function prosList() { if (!PROS_CACHE) { try { PROS_CACHE = (await api('/agenda?date=' + todayKey())).pros || []; } catch { PROS_CACHE = []; } } return PROS_CACHE; }
 async function viewBookings() {
   const pros = isPro() ? [] : await prosList();
-  $('#view').innerHTML = `<div class="page-head"><div><h1>${isPro() ? 'Mis turnos' : 'Turnos'}</h1></div></div>
+  $('#view').innerHTML = `<div class="page-head"><div><h1>${isPro() ? 'Mis turnos' : 'Turnos'}</h1></div><div class="actions"><button class="btn primary" id="newBk">Cargar turno</button></div></div><div id="bkForm"></div>
     <div class="toolbar"><input id="bq" placeholder="Buscar por nombre${isPro() ? '' : ', email, teléfono'} o código"><select id="bs"><option value="">Todos los estados</option>${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       ${pros.length ? `<select id="bp"><option value="">Todas las asesoras</option>${pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>` : ''}
       <select id="bw"><option value="next">Próximos</option><option value="past">Anteriores</option><option value="all">Todos</option></select></div><div id="blist"><p class="muted">Cargando…</p></div>`;
@@ -291,6 +318,7 @@ async function viewBookings() {
   };
   let t; $('#bq').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
   $('#bs').onchange = load; $('#bw').onchange = load; if ($('#bp')) $('#bp').onchange = load;
+  $('#newBk').onclick = () => openManualBooking($('#bkForm'));
   load();
 }
 const historyList = (b) => `<ul class="history">${b.history.map((h) => `<li><span>${at(h.at)}</span><span>${esc(h.text)}</span></li>`).join('') || '<li class="muted">Sin movimientos.</li>'}</ul>`;
@@ -450,7 +478,7 @@ async function viewClient(key) {
   const wa = phone ? `https://wa.me/${phone.startsWith('54') ? phone : '549' + phone}?text=${encodeURIComponent(`Hola ${c.name.split(' ')[0]}! Te escribimos de Casa Samadhi 🌿`)}` : '';
   const stat = (l, v, sub = '') => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
   $('#view').innerHTML = `<div class="page-head"><div><a class="small" href="#clientas">← ${isPro() ? 'Mis clientas' : 'Clientas'}</a><h1 style="margin-top:6px">${esc(c.name)}</h1><div class="sub">${c.account ? `Con cuenta en la web desde ${dateOnly(c.account_since)}` : (c.manual ? 'Cargada en el panel' : 'Sin cuenta en la web (reservó como invitada)')}${c.first ? ` · Clienta desde ${dateOnly(c.first)}` : ''}</div></div>
-      <div class="actions">${wa ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${isPro() ? '' : '<a class="btn primary" href="#agenda">Nuevo turno</a>'}</div></div>
+      <div class="actions">${wa ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button class="btn primary" id="newBk">Nuevo turno</button></div></div><div id="bkForm"></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${stat('Visitas realizadas', c.visits, c.everyDays ? `vuelve cada ${c.everyDays} días aprox.` : '')}
       ${stat('Gastado en la casa', fmt(c.spent), c.visits ? `ticket promedio ${fmt(c.avgTicket)}` : '')}
@@ -482,6 +510,7 @@ async function viewClient(key) {
       <div class="card"><h2>Historial de turnos</h2>${d.bookings.length ? `<table>${d.bookings.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${shortWhen(b.start)}<div class="small muted">${b.start.slice(0, 4)}</div></td><td>${esc(b.service_name)}${b.notes ? `<div class="small muted">“${esc(b.notes)}”</div>` : ''}</td><td>${pill(b.status)}</td><td class="r n">${b.price ? fmt(b.price) : '—'}</td></tr>`).join('')}</table>` : '<p class="muted">Sin turnos.</p>'}</div>
     </div>`;
   $$('#view tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
+  $('#newBk').onclick = () => openManualBooking($('#bkForm'), todayKey(), { name: m.name || c.name, phone: m.phone || c.phone, email: m.email || c.email });
   $('#crmSave')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     try {
