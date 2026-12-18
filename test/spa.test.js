@@ -1045,3 +1045,38 @@ test('migración: los servicios guardados sin seña quedan con $ 10.000 y se sac
   assert.ok(st.services.every((s) => s.deposit === 10000));
   assert.equal(st.settings.booking.depositPercent, undefined);
 });
+
+test('cargar turno en el panel: varios servicios juntos, una reserva, la seña se reparte', async () => {
+  const st = bare(), env = makeEnv();
+  const admin = { id: 1, email: 'a@a.com', name: 'Admin', role: 'admin', password_hash: 'x$x' }; st.staff.push(admin); st.ids.staff = 1;
+  const mani = st.services.find((s) => s.slug === 'esmaltado-semipermanente');
+  const base = { date: '2026-11-04', name: 'Ana Prueba', phone: '221 555 1234', deposit_paid: 70000, pay_method: 'transfer' };
+  await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { ...base, items: [{ service_id: 1, time: '10:00' }, { service_id: mani.id, time: '10:30' }] }, admin), (e) => e.status === 409 && /se superponen/.test(e.message));
+  const r = await call(st, env, 'POST', '/api/admin/bookings', { ...base, items: [{ service_id: 1, time: '10:00' }, { service_id: mani.id, time: '11:00' }] }, admin);
+  assert.equal(r.booking.items.length, 2);
+  assert.equal(st.bookings.length, 2);
+  assert.ok(st.bookings[0].group && st.bookings[0].group === st.bookings[1].group);
+  assert.deepEqual(st.bookings.map((b) => b.deposit_paid), [60000, 10000]); // cubre el ritual y lo que sobra va al segundo
+  assert.ok(st.bookings.every((b) => b.source === 'panel' && b.status === 'confirmed' && b.pay_method === 'transfer'));
+  // Un solo servicio, como antes.
+  const one = await call(st, env, 'POST', '/api/admin/bookings', { service_id: 2, date: '2026-11-05', time: '12:00', name: 'Bea' }, admin);
+  assert.equal(one.booking.group, null);
+  assert.equal(one.booking.pay_method, 'none');
+  // Si el segundo está ocupado, no queda cargado ninguno.
+  const n = st.bookings.length;
+  await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-05', name: 'Caro', items: [{ service_id: mani.id, time: '10:00' }, { service_id: 1, time: '12:00' }] }, admin), (e) => e.status === 409);
+  assert.equal(st.bookings.length, n);
+});
+
+test('cargar turno: una asesora carga turnos suyos, solo con sus servicios', async () => {
+  const st = bare(), env = makeEnv();
+  const pro = { id: 2, email: 't@t.com', name: 'Trini', role: 'pro', active: true, password_hash: 'x$x', services: [1, 2], pay: { type: 'comision', percent: 40, base: 0 } }; st.staff.push(pro); st.ids.staff = 2;
+  const sl = await call(st, env, 'GET', '/api/admin/slots?service=1&date=2026-11-04', undefined, pro);
+  assert.ok(sl.slots.includes('10:00'));
+  await assert.rejects(call(st, env, 'GET', '/api/admin/slots?service=3&date=2026-11-04', undefined, pro), (e) => e.status === 404);
+  const r = await call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-04', name: 'Ana Prueba', items: [{ service_id: 1, time: '10:00', pro_id: 99 }] }, pro);
+  assert.equal(st.bookings[0].pro_id, 2); // siempre para ella, aunque mande otra
+  assert.equal(r.booking.items.length, 1);
+  await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-05', name: 'Ana', items: [{ service_id: 3, time: '10:00' }] }, pro), (e) => e.status === 403);
+  assert.ok(st.audit.some((a) => a.action.startsWith('Cargó el turno') && a.user === 'Trini'));
+});

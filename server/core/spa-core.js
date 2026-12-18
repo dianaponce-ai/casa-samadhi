@@ -1648,28 +1648,8 @@ export async function handle(st, env, req) {
       return ok({ bookings: list.sort((a, b) => (q.order === 'asc' ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start))).slice(0, 400).map(adminBooking) });
     }
     if (method === 'POST' && !A[1]) {
-      const s = st.services.find((x) => x.id === Number(body.service_id));
-      if (!s) fail(422, 'Elegí un servicio.');
-      if (clean(body.name).length < 2) fail(422, 'Escribí el nombre.');
-      if (!isDate(body.date) || !isTime(body.time)) fail(422, 'Elegí el día y la hora.');
-      const wantPro = Number(body.pro_id) || null;
-      if (wantPro && !prosAll(st).some((p) => p.id === wantPro)) fail(422, 'Elegí una asesora.');
-      if (!body.force && !slotsFor(st, env, s, body.date, { staff: true, pro: wantPro }).includes(body.time)) fail(409, 'Ese horario está ocupado (o la asesora no está libre) o queda fuera del horario de atención. Si igual querés cargarlo, marcá "Cargar igual".', { taken: true });
-      const pro = wantPro ? st.staff.find((p) => p.id === wantPro) : pickPro(st, env, s, body.date, body.time);
-      const dep = Math.max(0, Number(body.deposit_paid) || 0);
-      const b = {
-        id: ++st.ids.booking, code: `T-${++st.ids.bookingNumber}`, token: token(), group: null, service_id: s.id, service_name: svcLabel(s), resource: s.resource,
-        pro_id: pro?.id || null, pro_name: pro?.name || '',
-        start: `${body.date} ${body.time}`, duration: Number(body.duration) || Number(s.duration) || 60, price: Number(s.price) || 0, deposit: 0, deposit_due: 0, deposit_paid: dep, deposit_at: dep ? iso(env) : null, gift_id: null, gift_code: '', gift_applied: 0,
-        name: clean(body.name, 80), email: clean(body.email, 120).toLowerCase(), phone: clean(body.phone, 40), notes: clean(body.notes, 500), status: 'confirmed', source: 'panel', created_at: iso(env),
-        pay_method: dep ? (PAY_METHODS[body.pay_method] ? body.pay_method : 'local') : 'none',
-        hold_until: iso(env), reminded: false, refund_pending: false, pay_url: null, payment_id: null, history: [{ at: iso(env), text: `Cargado en el panel por ${who}` }],
-      };
-      st.bookings.push(b);
-      audit(st, env, staff, `Cargó el turno ${b.code}: ${b.service_name} · ${b.start}${b.pro_name ? ` · con ${b.pro_name}` : ''} · ${b.name}`, { booking_id: b.id });
-      if (b.email && body.notify) await sendEmail(st, env, 'booking_confirmed', b.email, { booking: b, link: bookingLink(env, b) }, { booking_id: b.id });
-      await mailPros(st, env, 'pro_booking', [b]);
-      return ok({ booking: adminBooking(b) });
+      const made = await panelBookings(st, env, staff, body);
+      return ok({ booking: { ...adminBooking(made[0]), items: made.map(adminBooking) } });
     }
     const b = st.bookings.find((x) => x.id === Number(A[1]));
     if (!b) fail(404, 'No encontramos ese turno.');
@@ -2124,6 +2104,65 @@ export async function handle(st, env, req) {
 
 // ── Panel de las asesoras ───────────────────────────
 // Ven solo sus turnos (sin email de la clienta), los servicios que hacen y sus comisiones. Pueden cancelar un turno suyo.
+/**
+ * Carga uno o varios turnos desde el panel (WhatsApp, teléfono o en la casa). Varios servicios = una sola reserva, el mismo día.
+ * me: si es una asesora, los carga para ella y solo con sus servicios.
+ */
+async function panelBookings(st, env, staff, body, { me = null } = {}) {
+  const who = staff.name || staff.email;
+  const raw = Array.isArray(body.items) && body.items.length ? body.items : [{ service_id: body.service_id, pro_id: body.pro_id, time: body.time, duration: body.duration }];
+  if (raw.length > 6) fail(422, 'Se pueden cargar hasta 6 servicios juntos.');
+  if (clean(body.name).length < 2) fail(422, 'Escribí el nombre.');
+  if (!isDate(body.date)) fail(422, 'Elegí el día.');
+  const items = raw.map((it) => {
+    const s = st.services.find((x) => x.id === Number(it.service_id));
+    if (!s) fail(422, 'Elegí un servicio.');
+    if (me && !(me.services || []).includes(s.id)) fail(403, `${svcLabel(s)} no está entre tus servicios.`);
+    if (!isTime(it.time)) fail(422, raw.length > 1 ? `Elegí la hora de ${svcLabel(s)}.` : 'Elegí el día y la hora.');
+    const pro = me ? me.id : Number(it.pro_id) || null;
+    if (pro && !prosAll(st).some((p) => p.id === pro)) fail(422, 'Elegí una asesora.');
+    return { s, time: it.time, pro, duration: Math.max(5, Math.min(480, Math.round(Number(it.duration) || Number(s.duration) || 60))) };
+  });
+  // Una misma persona no puede estar en dos servicios a la vez.
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+    const a = items[i], c = items[j];
+    if (toMin(a.time) < toMin(c.time) + c.duration && toMin(c.time) < toMin(a.time) + a.duration) fail(409, `${svcLabel(a.s)} y ${svcLabel(c.s)} se superponen. Cambiá la hora de uno de los dos.`, { taken: true });
+  }
+  const group = items.length > 1 ? `G-${randomCode(8)}` : null;
+  let depLeft = Math.max(0, Math.round(Number(body.deposit_paid) || 0));
+  const payMethod = PAY_METHODS[body.pay_method] ? body.pay_method : 'local';
+  const made = [];
+  try {
+    for (const [i, it] of items.entries()) {
+      if (!body.force && !slotsFor(st, env, { ...it.s, duration: it.duration }, body.date, { staff: true, pro: it.pro, group }).includes(it.time)) {
+        fail(409, `${items.length > 1 ? `El horario de ${svcLabel(it.s)} está ocupado` : 'Ese horario está ocupado'} (o ${me ? 'no estás libre' : 'la asesora no está libre'}) o queda fuera del horario de atención. Si igual querés cargarlo, marcá "Cargar igual".`, { taken: true });
+      }
+      const pro = it.pro ? st.staff.find((p) => p.id === it.pro) : pickPro(st, env, it.s, body.date, it.time, { group });
+      const price = Number(it.s.price) || 0;
+      // La seña recibida se reparte servicio por servicio (lo que sobra queda en el último).
+      const dep = i === items.length - 1 ? depLeft : Math.min(depLeft, price);
+      depLeft -= dep;
+      const b = {
+        id: ++st.ids.booking, code: `T-${++st.ids.bookingNumber}`, token: token(), group, service_id: it.s.id, service_name: svcLabel(it.s), resource: it.s.resource,
+        pro_id: pro?.id || null, pro_name: pro?.name || '',
+        start: `${body.date} ${it.time}`, duration: it.duration, price, deposit: 0, deposit_due: 0, deposit_paid: dep, deposit_at: dep ? iso(env) : null, gift_id: null, gift_code: '', gift_applied: 0,
+        name: clean(body.name, 80), email: clean(body.email, 120).toLowerCase(), phone: clean(body.phone, 40), notes: clean(body.notes, 500), status: 'confirmed', source: 'panel', created_at: iso(env),
+        pay_method: dep ? payMethod : 'none',
+        hold_until: iso(env), reminded: false, refund_pending: false, pay_url: null, payment_id: null, history: [{ at: iso(env), text: `Cargado en el panel por ${who}` }],
+      };
+      const cust = b.email && (st.customers || []).find((c) => c.email === b.email);
+      if (cust) b.customer_id = cust.id;
+      st.bookings.push(b); made.push(b);
+    }
+  } catch (err) {
+    for (const b of made) st.bookings.splice(st.bookings.indexOf(b), 1);
+    throw err;
+  }
+  for (const b of made) audit(st, env, staff, `Cargó el turno ${b.code}: ${b.service_name} · ${b.start}${b.pro_name ? ` · con ${b.pro_name}` : ''} · ${b.name}`, { booking_id: b.id });
+  if (made[0].email && body.notify) await mailClient(st, env, 'booking_confirmed', made[0]);
+  await mailPros(st, env, 'pro_booking', me ? [] : made);
+  return made;
+}
 async function proRoute(st, env, method, A, q, body, me) {
   const mine = (b) => b.pro_id === me.id;
   const who = me.name || me.email;
@@ -2146,6 +2185,16 @@ async function proRoute(st, env, method, A, q, body, me) {
     const date = isDate(q.date) ? q.date : dayKey(localNow(env));
     return { date, resources: st.settings.resources, hours: st.settings.hours[weekday(date)] || [], blocks: st.blocks.filter((k) => k.date === date), pros: [],
       bookings: st.bookings.filter((b) => mine(b) && b.start.startsWith(date) && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start)).map((b) => proBooking(st, b)) };
+  }
+  // Carga turnos suyos (WhatsApp, teléfono o en la casa), con sus servicios.
+  if (A[0] === 'slots' && method === 'GET') {
+    const s = st.services.find((x) => x.id === Number(q.service) && (me.services || []).includes(x.id));
+    if (!s) fail(404, 'Elegí uno de tus servicios.');
+    return { slots: slotsFor(st, env, s, q.date, { staff: true, pro: me.id }), pros: [] };
+  }
+  if (A[0] === 'bookings' && method === 'POST' && !A[1]) {
+    const made = await panelBookings(st, env, me, body, { me });
+    return { booking: { ...proBooking(st, made[0]), items: made.map((b) => proBooking(st, b)) } };
   }
   if (A[0] === 'bookings' && method === 'GET' && !A[1]) {
     let list = st.bookings.filter((b) => mine(b) && b.status !== 'expired');
