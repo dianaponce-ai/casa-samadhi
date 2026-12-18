@@ -27,11 +27,11 @@ test('reserva con seña: queda guardada, se confirma al pagar y el horario se oc
   const st = seedState(), env = makeEnv();
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who });
   assert.equal(r.booking.status, 'pending_payment');
-  assert.equal(r.booking.deposit_due, 18000);
+  assert.equal(r.booking.deposit_due, 10000);
   await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 2, date: '2026-11-04', time: '10:30', ...who }), (e) => e instanceof ApiError && e.status === 409);
   const p = await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: r.booking.token, result: 'approved' });
   assert.equal(p.booking.status, 'confirmed');
-  assert.equal(p.booking.deposit_paid, 18000);
+  assert.equal(p.booking.deposit_paid, 10000);
   assert.ok(env.sent.some((m) => m.template === 'booking_confirmed' && m.to === 'ana@ejemplo.com'));
   // La manicuría usa otro espacio: ese horario sigue libre para ella.
   assert.ok(slotsFor(st, env, st.services.find((s) => s.slug === 'dipping'), '2026-11-04').includes('10:00'));
@@ -70,7 +70,7 @@ test('bloqueos y panel', async () => {
   assert.deepEqual(slotsFor(st, env, st.services[0], '2026-11-06'), []);
   const b = await call(st, env, 'POST', '/api/admin/bookings', { service_id: 4, date: '2026-11-04', time: '15:00', name: 'Clienta de WhatsApp' }, staff);
   assert.equal(b.booking.status, 'confirmed');
-  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/booking', { depositPercent: 50 }, { ...staff, role: 'staff' }), (e) => e.status === 403);
+  await assert.rejects(call(st, env, 'PUT', '/api/admin/settings/booking', { cancelHours: 48 }, { ...staff, role: 'staff' }), (e) => e.status === 403);
 });
 
 test('emails automáticos: seña pendiente, horario liberado, gracias, agenda diaria y prueba', async () => {
@@ -165,11 +165,11 @@ test('reserva con varios servicios: una sola seña, no se superponen y se cancel
   const r = await call(st, env, 'POST', '/api/bookings', { items: [{ service_id: 1, date: '2026-11-04', time: '10:00' }, { service_id: mani.id, date: '2026-11-04', time: '11:00' }], ...who });
   assert.equal(r.booking.items.length, 2);
   assert.equal(r.booking.price, 60000 + 20000);
-  assert.equal(r.booking.deposit_due, 18000 + 6000);
+  assert.equal(r.booking.deposit_due, 10000 + 10000);
   assert.equal(st.bookings[0].group, st.bookings[1].group);
   const p = await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: r.booking.token });
   assert.equal(p.booking.status, 'confirmed');
-  assert.deepEqual(st.bookings.map((b) => b.deposit_paid), [18000, 6000]);
+  assert.deepEqual(st.bookings.map((b) => b.deposit_paid), [10000, 10000]);
   assert.equal(env.sent.filter((m) => m.template === 'booking_confirmed').length, 1); // un solo email para toda la reserva
   await call(st, env, 'POST', `/api/bookings/${r.booking.token}/cancel`, {});
   assert.deepEqual(st.bookings.map((b) => b.status), ['cancelled', 'cancelled']);
@@ -183,7 +183,7 @@ test('transferencia: queda guardado, la clienta avisa y la administración confi
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who, pay_method: 'transfer' });
   assert.equal(r.booking.status, 'pending_transfer');
   assert.equal(r.booking.transfer.alias, 'casa.samadhi.spa');
-  assert.equal(r.booking.transfer.amount, 18000);
+  assert.equal(r.booking.transfer.amount, 10000);
   assert.ok(env.sent.some((m) => m.template === 'booking_transfer' && m.to === 'ana@ejemplo.com' && m.html.includes('casa.samadhi.spa')));
   assert.ok(env.sent.some((m) => m.template === 'staff_transfer' && m.to === 'equipo@ejemplo.com'));
   env.advance(2 * 3600e3); await tick(st, env);
@@ -195,7 +195,7 @@ test('transferencia: queda guardado, la clienta avisa y la administración confi
   assert.equal(d.transfers.length, 1);
   await call(st, env, 'PATCH', '/api/admin/bookings/' + st.bookings[0].id, { transfer: 'confirm' }, admin);
   assert.equal(st.bookings[0].status, 'confirmed');
-  assert.equal(st.bookings[0].deposit_paid, 18000);
+  assert.equal(st.bookings[0].deposit_paid, 10000);
   assert.ok(env.sent.some((m) => m.template === 'booking_confirmed'));
   assert.ok(st.audit.some((a) => a.user === 'Admin' && a.action.includes('Confirmó la transferencia')));
 });
@@ -481,19 +481,19 @@ test('caja: facturación del día, cobro del saldo, egresos y cierre de caja', a
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: svc.id, date: '2026-11-03', time: '15:00', ...who });
   await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: r.booking.token, result: 'approved' });
   let c = await adm('GET', '/cash?date=2026-11-03');
-  assert.equal(c.income, 18000);
-  assert.equal(c.byMethod.mercadopago.in, 18000);
-  assert.equal(c.pending[0].rest, 42000); // saldo por cobrar en la casa
+  assert.equal(c.income, 10000);
+  assert.equal(c.byMethod.mercadopago.in, 10000);
+  assert.equal(c.pending[0].rest, 50000); // saldo por cobrar en la casa
   // Recepción cobra el saldo en efectivo y carga un egreso.
-  c = await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'in', method: 'efectivo', amount: 42000, booking_id: st.bookings[0].id }, rec);
+  c = await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'in', method: 'efectivo', amount: 50000, booking_id: st.bookings[0].id }, rec);
   assert.equal(c.pending.length, 0);
   c = await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'out', method: 'efectivo', amount: 5000, concept: 'Insumos' }, rec);
   assert.equal(c.income, 60000);
   assert.equal(c.expenses, 5000);
-  assert.equal(c.cash.expected, 37000);
+  assert.equal(c.cash.expected, 45000);
   await assert.rejects(adm('POST', '/cash/moves', { type: 'in', method: 'efectivo', amount: 100 }, rec), (e) => e.status === 422); // sin concepto
-  // Cierre: faltan $1.000, se retiran $30.000 y quedan $6.000 de fondo para mañana.
-  c = await adm('POST', '/cash/close', { date: '2026-11-03', counted: 36000, withdrawn: 30000 }, rec);
+  // Cierre: faltan $1.000, se retiran $38.000 y quedan $6.000 de fondo para mañana.
+  c = await adm('POST', '/cash/close', { date: '2026-11-03', counted: 44000, withdrawn: 38000 }, rec);
   assert.equal(c.closing.diff, -1000);
   assert.equal(c.closing.leaves, 6000);
   await assert.rejects(adm('POST', '/cash/moves', { date: '2026-11-03', type: 'in', method: 'efectivo', amount: 100, concept: 'x' }, rec), (e) => e.status === 409);
@@ -526,7 +526,7 @@ test('ganancias y pérdidas: mes a mes con turnos, clientas, ingresos, egresos y
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: svc.id, date: '2026-11-04', time: '10:00', ...who });
   await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: r.booking.token, result: 'approved' });
   Object.assign(st.bookings[0], { status: 'completed', pro_id: pro.id, pro_name: pro.name });
-  await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'in', method: 'efectivo', amount: 42000, booking_id: st.bookings[0].id });
+  await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'in', method: 'efectivo', amount: 50000, booking_id: st.bookings[0].id });
   await adm('POST', '/cash/moves', { date: '2026-11-03', type: 'out', method: 'efectivo', amount: 5000, concept: 'Insumos' });
   const p = await adm('GET', '/pnl?months=3');
   const nov = p.months.find((m) => m.month === '2026-11');
@@ -534,7 +534,7 @@ test('ganancias y pérdidas: mes a mes con turnos, clientas, ingresos, egresos y
   assert.equal(nov.bookings, 1);
   assert.equal(nov.clients, 1);
   assert.equal(nov.turnover, 60000);
-  assert.equal(nov.income, 18000 + 42000);
+  assert.equal(nov.income, 10000 + 50000);
   assert.equal(nov.expenses, 5000);
   assert.equal(nov.commissions, 24000);
   assert.equal(nov.result, 60000 - 5000 - 24000);
@@ -607,10 +607,10 @@ test('Nifty: arma el lote sin datos personales, con el canal; reintenta si falla
   const tr = await call(st, env, 'POST', `/api/bookings/${r.booking.token}/transfer-sent`, { comprobante: 'data:application/pdf;base64,JVBERi0=' });
   assert.equal(tr.booking.transfer.has_proof, true);
   assert.equal(st.bookings[0].transfer_proof, 'uploads/comprobante-pdf.bin');
-  await call(st, env, 'PATCH', `/api/admin/bookings/${st.bookings[0].id}`, { transfer: 'confirm', amount: 18000 }, admin);
+  await call(st, env, 'PATCH', `/api/admin/bookings/${st.bookings[0].id}`, { transfer: 'confirm', amount: 10000 }, admin);
   job = niftyBatch(st, env);
   assert.equal(JSON.parse(job.body).turnos[0].estado, 'confirmado');
-  assert.equal(JSON.parse(job.body).turnos[0].sena, 18000);
+  assert.equal(JSON.parse(job.body).turnos[0].sena, 10000);
 });
 
 test('cancelar con aviso (y mensaje) o sin aviso; eliminar turnos; en Nifty quedan como cancelados', async () => {
@@ -1016,4 +1016,32 @@ test('turnero: cada servicio trae sus asesoras con foto para elegir', async () =
   const s = site.services.find((x) => x.id === svc.id);
   assert.deepEqual(s.pros, [{ id: 2, name: 'Trini', photo: 'uploads/asesora-1.webp', specialty: 'Head spa' }]);
   assert.ok(!JSON.stringify(site).includes('SECRETO'));
+});
+
+test('seña por servicio: monto fijo, $ 10.000 por defecto, se cambia en el servicio y nunca supera el precio', async () => {
+  const st = seedState(), env = makeEnv();
+  const admin = { id: 99, email: 'a@a.com', name: 'Admin', role: 'admin', password_hash: 'x$x' }; st.staff.push(admin);
+  assert.ok(st.services.every((s) => s.deposit === 10000));
+  const pub = await call(st, env, 'GET', '/api/site');
+  assert.equal(pub.booking.depositPercent, undefined);
+  assert.equal(pub.services.find((s) => s.id === 1).deposit, 10000);
+  assert.equal(pub.services.find((s) => s.slug === 'retirado-de-esmalte').deposit, 5000); // vale $ 5.000: la seña no pasa del precio
+  await call(st, env, 'PATCH', '/api/admin/services/1', { deposit: 25000 }, admin);
+  const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(r.booking.deposit_due, 25000);
+  assert.ok(st.audit.some((a) => a.action.includes('seña $')));
+  await call(st, env, 'PATCH', '/api/admin/services/2', { deposit: 0 }, admin);
+  const r2 = await call(st, env, 'POST', '/api/bookings', { service_id: 2, date: '2026-11-05', time: '10:00', ...who });
+  assert.equal(r2.booking.deposit_due, 0);
+  assert.equal(r2.booking.status, 'confirmed');
+});
+
+test('migración: los servicios guardados sin seña quedan con $ 10.000 y se saca el % general', async () => {
+  const st = seedState(), env = makeEnv();
+  for (const s of st.services) delete s.deposit;
+  st.settings.booking.depositPercent = 30;
+  st.meta.migrations = st.meta.migrations.filter((k) => k !== 'sena-por-servicio-2026-12');
+  await call(st, env, 'GET', '/api/site');
+  assert.ok(st.services.every((s) => s.deposit === 10000));
+  assert.equal(st.settings.booking.depositPercent, undefined);
 });

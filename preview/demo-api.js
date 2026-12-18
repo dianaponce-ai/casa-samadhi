@@ -55,7 +55,7 @@ function seedDemo() {
       if (!slots.length) continue;
       const time = slots[Math.floor(r() * slots.length)];
       const name = names[Math.floor(r() * names.length)];
-      const dep = Math.round(s.price * 0.3 / 100) * 100;
+      const dep = Math.min(s.price, s.deposit ?? 10000);
       const past = i < 0 || (i === 0 && time < nowHM);
       const status = past ? (r() < 0.08 ? 'no_show' : r() < 0.06 ? 'cancelled' : 'completed') : 'confirmed';
       // Se reservó (y pagó la seña) entre 2 y 9 días antes, en horario normal, y nunca después de ahora.
