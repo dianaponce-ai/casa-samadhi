@@ -66,7 +66,8 @@ async function api(path, body, method) {
 }
 const wa = (num, text = '') => `https://wa.me/549${String(num || '').replace(/\D/g, '').replace(/^0/, '').replace(/^549?/, '')}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 const dayLabel = (key) => { const [y, m, d] = key.split('-').map(Number); const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return { wd, d, m, w: DAYS_SHORT[wd], long: `${DAYS[wd]} ${d} de ${MONTHS_L[m - 1]}` }; };
-const deposit = (price) => Math.round((price * (SITE.booking.depositPercent || 0) / 100) / 100) * 100;
+/** Seña fija del servicio (la calcula el servidor; nunca más que el precio). */
+const deposit = (s) => Math.min(Number(s.price) || 0, Number(s.deposit) || 0);
 const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const durTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
 function md(text) {
@@ -400,7 +401,7 @@ const addDay = (k, n) => new Date(Date.parse(k + 'T00:00:00Z') + n * 864e5).toIS
 function totals() {
   let left = bk.gift ? bk.gift.balance : 0, due = 0, giftAmt = 0, price = 0, dep = 0;
   for (const it of bk.items) {
-    const p = it.service.price, d = deposit(p), g = Math.min(left, p);
+    const p = it.service.price, d = deposit(it.service), g = Math.min(left, p);
     left -= g; giftAmt += g; price += p; dep += d; due += Math.max(0, d - g);
   }
   return { price, dep, giftAmt, due, rest: Math.max(0, price - giftAmt - due) };
@@ -469,7 +470,7 @@ function renderBooking(open = false) {
     const tr = bk.payMethod === 'transfer';
     foot = `<div class="sum"><span>${bk.items.length > 1 ? `${bk.items.length} servicios` : 'Precio del servicio'}</span><span class="money">${fmt(t.price)}</span></div>
       ${t.giftAmt ? `<div class="sum"><span>Gift card</span><span class="money">− ${fmt(t.giftAmt)}</span></div>` : ''}
-      <div class="sum"><span>${t.due ? `Seña a pagar ahora (${SITE.booking.depositPercent}%)` : 'A pagar ahora'}</span><b class="money">${fmt(t.due)}</b></div>
+      <div class="sum"><span>${t.due ? 'Seña a pagar ahora' : 'A pagar ahora'}</span><b class="money">${fmt(t.due)}</b></div>
       <p class="note">${t.due ? `El resto (${fmt(t.rest)}) lo pagás en la casa. ${tr ? `Te guardamos el turno ${P.transferHoldHours || 12} horas mientras llega la transferencia.` : `Guardamos el horario ${SITE.booking.holdMinutes} minutos mientras pagás.`}` : t.giftAmt >= t.price ? 'Tu gift card cubre todo.' : `El resto (${fmt(t.price - t.giftAmt)}) lo pagás en la casa.`}</p>
       <button class="btn solid wide" form="bkForm" type="submit" ${bk.sending ? 'disabled' : ''}>${bk.sending ? 'Un momento…' : !t.due ? 'Confirmar turno' : tr ? 'Reservar y ver datos para transferir' : 'Pagar seña con Mercado Pago'}</button>`;
   }

@@ -15,6 +15,7 @@ export const RESOURCES = [
   { key: 'terapias', name: 'Sala de terapias', capacity: 1 },
 ];
 
+// deposit: seña fija en pesos para reservar online (si no se pone, DEPOSIT_DEFAULT; 0 = sin seña). Se edita en Panel → Servicios.
 // mode: 'online' (turno con seña), 'whatsapp' (se coordina por WhatsApp), 'menu' (solo figura en la lista de precios).
 // includes: uno por línea; con "Título — explicación" el turnero muestra la explicación debajo (como en las placas).
 export const SERVICES = [
@@ -40,7 +41,7 @@ export const SERVICES = [
     ] },
 
   // works: trabajos de ejemplo (antes y después). El "antes" es el mismo para todos: SITE.worksBefore.
-  // Manicuría: carta de noviembre 2026. `price` es el precio en efectivo (sobre ese se calcula la seña); `price_transfer`, con transferencia.
+  // Manicuría: carta de noviembre 2026. `price` es el precio en efectivo; `price_transfer`, con transferencia.
   { slug: 'esmaltado-semipermanente', category: 'manicuria', resource: 'manicuria', mode: 'online', name: 'Semipermanente', duration: 60, price: 20000, price_transfer: 22000, image: 'media/unas.webp',
     works: [{ id: 'w1', after: 'media/trabajos/semi-verde-oliva.webp' }, { id: 'w2', after: 'media/trabajos/semi-negro-glitter.webp' }] },
   { slug: 'soft-gel', category: 'manicuria', resource: 'manicuria', mode: 'online', name: 'Soft gel', duration: 90, price: 30000, price_transfer: 32000,
@@ -95,8 +96,10 @@ export const HOURS = {
   4: [{ from: '10:00', to: '19:00' }], 5: [{ from: '10:00', to: '19:00' }], 6: [{ from: '10:00', to: '19:00' }],
 };
 
+// Seña por defecto de cada servicio (monto fijo en pesos). Cada servicio tiene la suya y se cambia en Panel → Servicios.
+export const DEPOSIT_DEFAULT = 10000;
+
 export const BOOKING = {
-  depositPercent: 30, // seña que se paga online con Mercado Pago (0 = sin seña)
   minNoticeHours: 3, // anticipación mínima para reservar online
   maxDaysAhead: 45,
   slotStep: 30, // cada cuántos minutos arrancan los turnos
@@ -128,7 +131,7 @@ export const GIFTCARDS = {
 export const FAQ = [
   { q: '¿Cómo reservo un turno?', a: 'Tocá **Reservar**, elegí el servicio, el día y el horario libre y completá tus datos. Para confirmarlo pagás una seña con Mercado Pago y te llega la confirmación por email. Si preferís, escribinos por WhatsApp y lo coordinamos.' },
   { q: '¿Qué es el head spa?', a: 'Es un ritual de cuidado del cuero cabelludo y relajación: masaje capilar cervical y craneal, lavado profundo con agua tibia y productos naturales, aromaterapia y un secado suave. Sale con la cabeza liviana y el pelo limpio.' },
-  { q: '¿Cuánto es la seña y cómo se paga?', a: 'La seña es un porcentaje del servicio y se descuenta del total. La pagás con **Mercado Pago** o por **transferencia**: con Mercado Pago el turno se confirma al instante; con transferencia te mostramos los datos y lo confirmamos apenas la recibimos. El resto lo pagás en la casa, el día del turno.' },
+  { q: '¿Cuánto es la seña y cómo se paga?', a: 'La seña es un monto fijo que depende del servicio (lo ves al reservar) y se descuenta del total. La pagás con **Mercado Pago** o por **transferencia**: con Mercado Pago el turno se confirma al instante; con transferencia te mostramos los datos y lo confirmamos apenas la recibimos. El resto lo pagás en la casa, el día del turno.' },
   { q: '¿Puedo reservar más de un servicio?', a: 'Sí. Después de elegir el primero tocá **Agregar otro servicio** y sumá el que quieras para el mismo día, por ejemplo un head spa y una manicuría. Pagás una sola seña por todo.' },
   { q: '¿Puedo cambiar o cancelar mi turno?', a: 'Sí. Hasta 24 horas antes podés cancelarlo desde el link del email de confirmación o escribirnos para pasarlo a otro día; la seña queda a cuenta del nuevo turno o te la devolvemos. Con menos de 24 horas de aviso la seña no se devuelve.' },
   { q: '¿Cómo funcionan las gift cards?', a: 'Elegís un monto o un ritual, la pagás online y te llega una tarjeta con un código. Quien la recibe lo escribe al reservar y se descuenta del total. Vale por 6 meses.' },

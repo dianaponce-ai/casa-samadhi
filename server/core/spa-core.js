@@ -6,7 +6,7 @@
 //   env.createPayment({ kind, token, title, amount, email }) → Promise<url>
 //   env.sendEmail({ template, to, subject, html }) → Promise
 //   env.hashPassword(pw) / env.checkPassword(pw, hash)
-import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, PAYMENTS, GIFTCARDS, FAQ, TERMS, PROS, WEBMASTER } from './defaults.js';
+import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, TERMS, PROS, WEBMASTER } from './defaults.js';
 import { renderEmail, TEMPLATES, GROUPS, VARS, sampleContext, longDate } from './emails.js';
 
 export const STATE_VERSION = 1;
@@ -73,7 +73,7 @@ const MIGRATIONS = {
         usados.add(prev.id);
         Object.assign(prev, { slug: def.slug, name: def.name, tag: def.tag || '', price: def.price, price_transfer: def.price_transfer ?? null, mode: def.mode, visible: true });
       } else {
-        const s = { id: ++st.ids.service, position: 0, visible: true, featured: false, tag: '', short: '', includes: [], image: '', days: [], whatsapp: '', price_transfer: null, ...structuredClone(def) };
+        const s = { id: ++st.ids.service, position: 0, visible: true, featured: false, tag: '', short: '', includes: [], image: '', days: [], whatsapp: '', price_transfer: null, deposit: DEPOSIT_DEFAULT, ...structuredClone(def) };
         st.services.push(s); usados.add(s.id);
       }
     });
@@ -179,6 +179,12 @@ const MIGRATIONS = {
     // Los avisos al equipo (turno nuevo, transferencias, cancelaciones) van al correo de la casa, si todavía no hay uno cargado.
     if (!st.settings.booking.staffEmails && !st.settings.site.email) st.settings.booking.staffEmails = BOOKING.staffEmails;
   },
+  'sena-por-servicio-2026-12': (st) => {
+    // La seña deja de ser un % general: cada servicio tiene su monto fijo (arranca en DEPOSIT_DEFAULT).
+    for (const s of st.services) if (s.deposit === undefined || s.deposit === null) s.deposit = DEPOSIT_DEFAULT;
+    if (st.settings.booking) delete st.settings.booking.depositPercent;
+    for (const f of st.settings.content?.faq || []) if (f.a) f.a = f.a.replace('La seña es un porcentaje del servicio y se descuenta del total.', 'La seña es un monto fijo que depende del servicio (lo ves al reservar) y se descuenta del total.');
+  },
 };
 /** El usuario web master (sin contraseña hasta que la defina). */
 function addWebmaster(st, at) {
@@ -229,7 +235,7 @@ export function seedState() {
     services: [], bookings: [], giftcards: [], blocks: [], events: [], withdrawals: [], emails: [], staff: [], payments: [],
     ids: { service: 0, booking: 0, gift: 0, block: 0, event: 0, withdrawal: 0, email: 0, staff: 0, payment: 0, audit: 0, bookingNumber: 1000 },
   };
-  SERVICES.forEach((s, i) => st.services.push({ id: ++st.ids.service, position: i, visible: true, featured: false, tag: '', short: '', includes: [], image: '', days: [], whatsapp: '', price_transfer: null, works: [], ...structuredClone(s) }));
+  SERVICES.forEach((s, i) => st.services.push({ id: ++st.ids.service, position: i, visible: true, featured: false, tag: '', short: '', includes: [], image: '', days: [], whatsapp: '', price_transfer: null, deposit: DEPOSIT_DEFAULT, works: [], ...structuredClone(s) }));
   addDefaultPros(st, new Date(0).toISOString());
   addWebmaster(st, new Date(0).toISOString());
   return st;
@@ -258,7 +264,8 @@ const fmtMoney = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR'
 const randomCode = (n, abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => { let s = ''; const a = new Uint32Array(n); crypto.getRandomValues(a); for (const x of a) s += abc[x % abc.length]; return s; };
 const token = () => randomCode(28, 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789');
 const slugify = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'servicio';
-const roundTo100 = (n) => Math.round(n / 100) * 100;
+/** Seña de un servicio: su monto fijo (o el de por defecto), nunca más que el precio. */
+export const depositOf = (s) => { const price = Number(s.price) || 0, d = s.deposit ?? DEPOSIT_DEFAULT; return price ? Math.min(price, Math.max(0, Math.round(Number(d) || 0))) : 0; };
 const errs = (e) => { const keys = Object.keys(e).filter((k) => e[k]); if (keys.length) fail(422, e[keys[0]], { errors: e }); };
 
 // ── Disponibilidad ───────────────────────────────────────
@@ -440,7 +447,7 @@ export function availability(st, env, serviceId, from, days = 14, pro = null, ig
 // ── Vistas públicas ──────────────────────────────────────
 const MAX_WORKS_PUBLIC = 8; // la web muestra hasta 8 (el celular, hasta 4)
 export const MAX_WORKS = 24;
-const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: s.price_transfer ?? null, mode: s.mode, image: s.image,
+const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: s.price_transfer ?? null, deposit: depositOf(s), mode: s.mode, image: s.image,
   works: (s.works || []).slice(0, MAX_WORKS_PUBLIC).map((w) => ({ id: w.id, after: w.after, before: w.before || '' })), featured: !!s.featured,
   pros: prosFor(st, s).map((p) => ({ id: p.id, name: p.name, photo: p.photo || '', specialty: p.specialty || '' })) });
 // ── Cuenta que cobra la seña ─────────────────────────────
@@ -484,7 +491,7 @@ export function publicSite(st, env) {
     categories: S.categories,
     services: st.services.filter((s) => s.visible).sort((a, b) => a.position - b.position).map((s) => publicService(st, s)),
     hours: S.hours,
-    booking: { depositPercent: S.booking.depositPercent, cancelHours: S.booking.cancelHours, maxDaysAhead: S.booking.maxDaysAhead, holdMinutes: S.booking.holdMinutes,
+    booking: { cancelHours: S.booking.cancelHours, maxDaysAhead: S.booking.maxDaysAhead, holdMinutes: S.booking.holdMinutes,
       pay: { mp: mpOn(S.pay) && (!!env.mock || anyProMp(st)), transfer: transferOn(S.pay) || (!!S.pay.transferEnabled && prosAll(st).some((p) => p.active !== false && hasBank(p.bank))), transferHoldHours: S.pay.transferHoldHours } },
     // Sin una asesora con Mercado Pago que las cobre, las gift cards no se venden online (se siguen usando al reservar).
     giftcards: { ...S.giftcards, enabled: !!S.giftcards.enabled && giftOnline(st, env) },
@@ -640,7 +647,7 @@ async function createBooking(st, env, body, customer = null) {
     const a = items[i], c = items[j];
     if (a.date === c.date && toMin(a.time) < toMin(c.time) + c.s.duration && toMin(c.time) < toMin(a.time) + a.s.duration) fail(409, `${a.s.name} y ${c.s.name} se superponen. Elegí otro horario para uno de los dos.`, { taken: true });
   }
-  const P = st.settings.pay, pct = Number(st.settings.booking.depositPercent) || 0;
+  const P = st.settings.pay;
   let gift = null, giftLeft = 0;
   const total = items.reduce((a, it) => a + (Number(it.s.price) || 0), 0);
   if (clean(body.gift_code)) { gift = findGift(st, env, body.gift_code); giftLeft = Math.min(gift.balance, total); }
@@ -652,7 +659,7 @@ async function createBooking(st, env, body, customer = null) {
       if (!slotsFor(st, env, it.s, it.date, { pro: it.pro, group }).includes(it.time)) fail(409, items.length > 1 ? `El horario de ${it.s.name} se acaba de ocupar. Elegí otro, por favor.` : 'Ese horario se acaba de ocupar. Elegí otro, por favor.', { taken: true });
       const pro = pickPro(st, env, it.s, it.date, it.time, { pro: it.pro, group });
       const price = Number(it.s.price) || 0;
-      const deposit = price ? roundTo100(price * pct / 100) : 0;
+      const deposit = depositOf(it.s);
       const giftApplied = Math.min(giftLeft, price); giftLeft -= giftApplied;
       const b = {
         id: ++st.ids.booking, code: `T-${++st.ids.bookingNumber}`, token: token(), group, service_id: it.s.id, service_name: svcLabel(it.s), resource: it.s.resource,
@@ -1002,6 +1009,8 @@ function serviceInput(st, body, prev = {}) {
   if (body.duration !== undefined) s.duration = Math.max(0, Math.min(480, Math.round(Number(body.duration) || 0)));
   if (body.gapMinutes !== undefined) s.gapMinutes = gapMin({ gapMinutes: body.gapMinutes });
   if (body.price !== undefined) s.price = body.price === '' || body.price === null ? null : Math.max(0, Math.round(Number(body.price) || 0));
+  if (body.deposit !== undefined) s.deposit = body.deposit === '' || body.deposit === null ? DEPOSIT_DEFAULT : Math.max(0, Math.round(Number(body.deposit) || 0));
+  if (s.deposit === undefined) s.deposit = DEPOSIT_DEFAULT;
   if (body.price_transfer !== undefined) s.price_transfer = body.price_transfer === '' || body.price_transfer === null ? null : Math.max(0, Math.round(Number(body.price_transfer) || 0)) || null;
   if (body.includes !== undefined) s.includes = (Array.isArray(body.includes) ? body.includes : String(body.includes).split('\n')).map((x) => clean(x, 240)).filter(Boolean).slice(0, 12);
   if (body.days !== undefined) s.days = (body.days || []).map(Number).filter((d) => d >= 0 && d <= 6);
@@ -1789,6 +1798,7 @@ export async function handle(st, env, req) {
       const n = st.services[i], diff = [];
       if (prev.price !== n.price) diff.push(`precio ${prev.price ? fmtMoney(prev.price) : '—'} → ${n.price ? fmtMoney(n.price) : '—'}`);
       if ((prev.price_transfer ?? null) !== (n.price_transfer ?? null)) diff.push(`precio con transferencia ${prev.price_transfer ? fmtMoney(prev.price_transfer) : '—'} → ${n.price_transfer ? fmtMoney(n.price_transfer) : '—'}`);
+      if ((prev.deposit ?? DEPOSIT_DEFAULT) !== (n.deposit ?? DEPOSIT_DEFAULT)) diff.push(`seña ${fmtMoney(prev.deposit ?? DEPOSIT_DEFAULT)} → ${fmtMoney(n.deposit ?? DEPOSIT_DEFAULT)}`);
       if (prev.duration !== n.duration) diff.push(`duración ${prev.duration} → ${n.duration} min`);
       if (prev.visible !== n.visible) diff.push(n.visible ? 'visible' : 'oculto');
       if (prev.name !== n.name) diff.push(`nombre "${prev.name}" → "${n.name}"`);
@@ -1902,7 +1912,7 @@ export async function handle(st, env, req) {
       }
       else if (key === 'booking') {
         const n = (k, min, max) => { if (body[k] !== undefined) S.booking[k] = Math.max(min, Math.min(max, Math.round(Number(body[k]) || 0))); };
-        n('depositPercent', 0, 100); n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
+        n('minNoticeHours', 0, 168); n('maxDaysAhead', 1, 365); n('slotStep', 5, 120); n('holdMinutes', 10, 240); n('cancelHours', 0, 168); n('reminderHours', 0, 72);
         if (body.staffEmails !== undefined) S.booking.staffEmails = clean(body.staffEmails, 300);
       } else if (key === 'hours') {
         const h = {};
