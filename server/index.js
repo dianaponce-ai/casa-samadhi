@@ -10,7 +10,7 @@ import { config, ROOT } from './lib/config.js';
 import { state, withState, kind, init } from './lib/store.js';
 import { sendEmail } from './lib/mail.js';
 import { createPayment, readPayment } from './integrations/mercadopago.js';
-import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor } from './core/spa-core.js';
+import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googlePublic, googleJob, googleDone, googleReviews, mpTokenFor, mpAcctFor } from './core/spa-core.js';
 
 // ── Contraseñas y sesiones ───────────────────────────────
 export function hashPassword(pw) {
@@ -141,6 +141,18 @@ app.get('/api/bookings/:token/calendar.ics', async (req, res, next) => {
     res.type('text/calendar; charset=utf-8').set('Content-Disposition', `attachment; filename="turno-${ics.code}.ics"`).send(ics.text);
   } catch (e) { next(e); }
 });
+// Reseñas de Google: la web las pide al llegar a la sección. Se consultan en el momento, fuera del bloqueo, y no se guardan.
+app.get('/api/reviews', limit(10, 60), async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    if (!await withState((st) => googlePublic(st, env), false)) return res.json({ reviews: [] });
+    const job = await withState((st) => googleJob(st, env));
+    if (!job) return res.json({ reviews: [] });
+    const r = await googleDetails(job.place_id, job.key);
+    if (await withState((st) => st.integrations.google.last_error, false) !== (r.ok ? '' : r.error)) await withState((st) => googleDone(st, r));
+    res.json(r.ok ? googleReviews(r.place) : { reviews: [] });
+  } catch (e) { next(e); }
+});
 // Tareas programadas (Vercel Cron): libera reservas vencidas, manda recordatorios y los turnos a Nifty.
 app.get('/api/cron', async (req, res, next) => {
   if (config.cronSecret && req.get('authorization') !== `Bearer ${config.cronSecret}`) return res.status(401).json({ error: 'No autorizado.' });
@@ -222,14 +234,6 @@ async function sendNifty() {
   await withState((st) => niftyDone(st, env, job, res));
   return res.ok ? job.sent.length : 0;
 }
-// Reseñas de Google: se piden fuera del bloqueo, cada 12 horas como mucho.
-async function refreshGoogle(force = false) {
-  const job = await withState((st) => googleJob(st, env, force), false);
-  if (!job) return false;
-  const res = await googleDetails(job.place_id, job.key);
-  await withState((st) => googleDone(st, env, job, res));
-  return res.ok;
-}
 // Tareas: libera reservas sin seña, manda recordatorios, vence gift cards.
 // Con Postgres se hace con el bloqueo de la base (otra copia del servidor puede estar haciendo lo mismo).
 const runTick = () => withState((st) => tick(st, env).then((changed) => ({ save: changed })), kind === 'pg');
@@ -240,13 +244,11 @@ export async function maintain(force = false) {
   if (force || Date.now() - lastTick > 60e3) { lastTick = Date.now(); await runTick(); out.tareas = true; }
   if (force) out.nifty = await sendNifty();
   else await sendNifty();
-  out.google = await refreshGoogle().catch((e) => (console.error('Google:', e.message), false));
   return out;
 }
 if (!config.serverless) {
   setInterval(() => sendNifty().catch((e) => console.error('Nifty:', e.message)), 60e3).unref();
   setInterval(() => runTick().catch((e) => console.error('Tareas:', e.message)), 60e3).unref();
-  setInterval(() => refreshGoogle().catch((e) => console.error('Google:', e.message)), 10 * 60e3).unref();
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
