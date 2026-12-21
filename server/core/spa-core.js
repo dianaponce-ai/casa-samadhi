@@ -1699,7 +1699,8 @@ export async function handle(st, env, req) {
       if (body.date || body.time) {
         const s = st.services.find((x) => x.id === b.service_id) || { ...b, days: [] };
         const date = body.date || b.start.slice(0, 10), time = body.time || b.start.slice(11);
-        if (!body.force && !slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, staff: true, pro: b.pro_id, group: b.group }).includes(time)) fail(409, 'Ese horario está ocupado (o la asesora no está libre) o queda fuera del horario de atención.', { taken: true });
+        if (!isTime(time)) fail(422, 'Elegí la hora.');
+        if (!body.force && body.free !== true && !slotsFor(st, env, { ...s, duration: b.duration, resource: b.resource }, date, { ignoreId: b.id, staff: true, pro: b.pro_id, group: b.group }).includes(time)) fail(409, 'Ese horario está ocupado (o la asesora no está libre) o queda fuera del horario de atención.', { taken: true });
         b.history.push({ at: iso(env), text: `Reprogramado de ${b.start} a ${date} ${time} por ${who}` });
         changes.push(`horario ${b.start} → ${date} ${time}`);
         b.start = `${date} ${time}`; b.reminded = false;
@@ -2123,7 +2124,9 @@ async function panelBookings(st, env, staff, body, { me = null } = {}) {
     if (!isTime(it.time)) fail(422, raw.length > 1 ? `Elegí la hora de ${svcLabel(s)}.` : 'Elegí el día y la hora.');
     const pro = me ? me.id : Number(it.pro_id) || null;
     if (pro && !prosAll(st).some((p) => p.id === pro)) fail(422, 'Elegí una asesora.');
-    return { s, time: it.time, pro, duration: Math.max(5, Math.min(480, Math.round(Number(it.duration) || Number(s.duration) || 60))) };
+    // "Otra hora (libre)": administración y recepción cargan cualquier hora aunque se superponga. Una asesora (me) no.
+    const free = !me && it.free === true;
+    return { s, time: it.time, pro, free, duration: Math.max(5, Math.min(480, Math.round(Number(it.duration) || Number(s.duration) || 60))) };
   });
   // Una misma persona no puede estar en dos servicios a la vez.
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
@@ -2136,7 +2139,7 @@ async function panelBookings(st, env, staff, body, { me = null } = {}) {
   const made = [];
   try {
     for (const [i, it] of items.entries()) {
-      if (!body.force && !slotsFor(st, env, { ...it.s, duration: it.duration }, body.date, { staff: true, pro: it.pro, group }).includes(it.time)) {
+      if (!body.force && !it.free && !slotsFor(st, env, { ...it.s, duration: it.duration }, body.date, { staff: true, pro: it.pro, group }).includes(it.time)) {
         fail(409, `${items.length > 1 ? `El horario de ${svcLabel(it.s)} está ocupado` : 'Ese horario está ocupado'} (o ${me ? 'no estás libre' : 'la asesora no está libre'}) o queda fuera del horario de atención. Si igual querés cargarlo, marcá "Cargar igual".`, { taken: true });
       }
       const pro = it.pro ? st.staff.find((p) => p.id === it.pro) : pickPro(st, env, it.s, body.date, it.time, { group });

@@ -137,6 +137,7 @@ async function viewAgenda(date) {
   if ($('#agPro')) $('#agPro').onchange = (e) => { agendaPro = e.target.value; viewAgenda(date); };
   $('#newBk').onclick = () => openManualBooking($('#bkForm'), date);
 }
+const FREE_TIME = '__libre'; // opción "Otra hora (libre)" del panel de administración
 /** Botón "Cargar turno": abre el formulario en `box` (agenda, turnos o ficha de la clienta). */
 async function openManualBooking(box, date = todayKey(), client = {}) {
   manualBooking(box, date, await services(), client);
@@ -148,11 +149,12 @@ function manualBooking(box, date, svcs, client = {}) {
   const svcOpts = list.map((s) => `<option value="${s.id}">${esc(s.name)}${s.tag && s.category === 'manicuria' ? ` · ${esc(s.tag)}` : ''} (${s.duration} min)</option>`).join('');
   const itemRow = (i) => `<div class="row mItem"><label class="fl"><span>Servicio${i ? ` ${i + 1}` : ''}</span><select class="mSvc">${svcOpts}</select></label>
       ${isPro() ? '' : '<label class="fl"><span>Asesora</span><select class="mPro"><option value="">La que esté libre</option></select></label>'}
-      <label class="fl"><span>Hora</span><select class="mTime"></select></label><div class="fl" style="align-self:end${i ? '' : ';visibility:hidden'}"><button type="button" class="btn mDelItem" ${i ? '' : 'tabindex="-1" aria-hidden="true"'}>Quitar</button></div></div>`;
+      <label class="fl"><span>Hora</span><select class="mTime"></select>${isPro() ? '' : '<input type="time" class="mFree" step="300" hidden aria-label="Otra hora" style="margin-top:6px">'}</label><div class="fl" style="align-self:end${i ? '' : ';visibility:hidden'}"><button type="button" class="btn mDelItem" ${i ? '' : 'tabindex="-1" aria-hidden="true"'}>Quitar</button></div></div>`;
   box.innerHTML = `<div class="card form" style="margin-bottom:14px"><h2>Cargar turno (WhatsApp, teléfono o en la casa)</h2>
     <div class="row"><label class="fl"><span>Día</span><input type="date" id="mDate" value="${date}"></label></div>
     <div id="mItems">${itemRow(0)}</div>
     <div class="actions" style="margin:-4px 0 10px"><button type="button" class="btn" id="mAddItem">+ Agregar otro servicio</button><span class="help">Para la misma clienta, el mismo día (por ejemplo head spa + manicuría).</span></div>
+    ${isPro() ? '' : '<p class="small muted" style="margin:-4px 0 10px">En Hora, <b>Otra hora (libre)</b> te deja cargar cualquier horario, por ejemplo 10:45, aunque se superponga con otro turno o quede fuera del horario. La web sigue ofreciendo a las clientas solo los horarios libres.</p>'}
     <div class="row"><label class="fl"><span>Nombre</span><input id="mName" value="${esc(client.name || '')}"></label><label class="fl"><span>Teléfono</span><input id="mPhone" inputmode="tel" value="${esc(client.phone || '')}"></label><label class="fl"><span>Email (opcional)</span><input id="mEmail" type="email" value="${esc(client.email || '')}"></label></div>
     <div class="row"><label class="fl"><span>Seña recibida ($)</span><input id="mDep" type="number" min="0" value="0"></label><label class="fl"><span>Cómo pagó la seña</span><select id="mPay"><option value="local">En la casa (efectivo o posnet)</option><option value="transfer">Transferencia</option><option value="mp">Mercado Pago</option></select></label><label class="fl"><span>Notas</span><input id="mNotes"></label></div>
     <label class="check"><input type="checkbox" id="mNotify"> Mandarle la confirmación por email</label>
@@ -164,12 +166,24 @@ function manualBooking(box, date, svcs, client = {}) {
     const r = await api(`/slots?service=${sel('.mSvc').value}&date=${$('#mDate').value}&pro=${sel('.mPro')?.value || ''}`);
     if (svcChanged && sel('.mPro')) sel('.mPro').innerHTML = `<option value="">${r.pros.length ? 'La que esté libre' : 'Sin asesora asignada'}</option>${r.pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
     const prev = sel('.mTime').value;
-    sel('.mTime').innerHTML = r.slots.length ? r.slots.map((t) => `<option>${t}</option>`).join('') : '<option value="">Sin horarios libres</option>';
-    if (!r.slots.length) sel('.mTime').insertAdjacentHTML('beforeend', Array.from({ length: 24 }, (_, i) => `<option>${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}</option>`).join(''));
-    if (prev && [...sel('.mTime').options].some((o) => o.value === prev)) sel('.mTime').value = prev;
+    if (isPro()) {
+      sel('.mTime').innerHTML = r.slots.length ? r.slots.map((t) => `<option>${t}</option>`).join('') : '<option value="">Sin horarios libres</option>';
+      if (!r.slots.length) sel('.mTime').insertAdjacentHTML('beforeend', Array.from({ length: 24 }, (_, i) => `<option>${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}</option>`).join(''));
+    } else {
+      // Administración: los horarios libres y, al final, "Otra hora (libre)" para cargar cualquier hora aunque se superponga.
+      sel('.mTime').innerHTML = (r.slots.length ? r.slots.map((t) => `<option>${t}</option>`).join('') : '<option value="" disabled>Sin horarios libres</option>') + `<option value="${FREE_TIME}">Otra hora (libre)…</option>`;
+      if (!r.slots.length) sel('.mTime').value = FREE_TIME;
+    }
+    if (prev && [...sel('.mTime').options].some((o) => o.value === prev && !o.disabled)) sel('.mTime').value = prev;
+    showFree(row);
+  };
+  const showFree = (row) => {
+    const free = row.querySelector('.mFree');
+    if (free) free.hidden = row.querySelector('.mTime').value !== FREE_TIME;
   };
   const wire = (row) => {
     row.querySelector('.mSvc').onchange = () => loadTimes(row, true);
+    row.querySelector('.mTime').onchange = () => { showFree(row); if (row.querySelector('.mFree') && !row.querySelector('.mFree').hidden) row.querySelector('.mFree').focus(); };
     if (row.querySelector('.mPro')) row.querySelector('.mPro').onchange = () => loadTimes(row, false);
     const del = row.querySelector('.mDelItem');
     if (row.previousElementSibling) del.onclick = () => row.parentNode.removeChild(row);
@@ -186,7 +200,11 @@ function manualBooking(box, date, svcs, client = {}) {
   $('#mCancel').onclick = () => (box.innerHTML = '');
   $('#mSave').onclick = async () => {
     $('#mErr').textContent = '';
-    const items = $$('#mItems .mItem').map((row) => ({ service_id: Number(row.querySelector('.mSvc').value), pro_id: Number(row.querySelector('.mPro')?.value) || null, time: row.querySelector('.mTime').value }));
+    const items = $$('#mItems .mItem').map((row) => {
+      const free = row.querySelector('.mTime').value === FREE_TIME;
+      return { service_id: Number(row.querySelector('.mSvc').value), pro_id: Number(row.querySelector('.mPro')?.value) || null, time: free ? row.querySelector('.mFree').value : row.querySelector('.mTime').value, ...(free ? { free: true } : {}) };
+    });
+    if (items.some((it) => it.free && !/^\d{2}:\d{2}$/.test(it.time))) { $('#mErr').textContent = 'Escribí la hora en "Otra hora".'; return; }
     try {
       const r = await api('/bookings', { method: 'POST', body: { items, date: $('#mDate').value, name: $('#mName').value, phone: $('#mPhone').value, email: $('#mEmail').value, deposit_paid: $('#mDep').value, pay_method: $('#mPay').value, notes: $('#mNotes').value, notify: $('#mNotify').checked, force: $('#mForce').checked } });
       const its = r.booking.items || [r.booking];
@@ -383,7 +401,7 @@ async function viewBooking(id) {
         <p class="err" id="bErr"></p>
         <div class="actions"><button class="btn primary" id="bSave">Guardar</button></div>
         <h2 style="margin-top:8px">Reprogramar</h2>
-        <div class="row"><label class="fl"><span>Día</span><input type="date" id="rDate" value="${b.start.slice(0, 10)}"></label><label class="fl"><span>Hora</span><select id="rTime"></select></label></div>
+        <div class="row"><label class="fl"><span>Día</span><input type="date" id="rDate" value="${b.start.slice(0, 10)}"></label><label class="fl"><span>Hora</span><select id="rTime"></select><input type="time" id="rFree" step="300" hidden aria-label="Otra hora" style="margin-top:6px"></label></div>
         <label class="check"><input type="checkbox" id="rNotify" ${b.email ? 'checked' : ''}> Avisarle por email</label><label class="check"><input type="checkbox" id="rForce"> Cargar igual aunque el horario esté ocupado</label>
         <p class="err" id="rErr"></p><div class="actions"><button class="btn" id="rSave">Cambiar horario</button></div>
       </div>
@@ -414,8 +432,12 @@ async function viewBooking(id) {
   const loadTimes = async () => {
     const r = await api(`/slots?service=${b.service_id}&date=${$('#rDate').value}&ignore=${b.id}${b.pro_id ? `&pro=${b.pro_id}` : ''}`);
     const cur = $('#rDate').value === b.start.slice(0, 10) ? b.start.slice(11) : '';
-    $('#rTime').innerHTML = (cur && !r.slots.includes(cur) ? [cur, ...r.slots] : r.slots).map((t) => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('') || '<option value="">Sin horarios libres</option>';
+    const list = cur && !r.slots.includes(cur) ? [cur, ...r.slots] : r.slots;
+    $('#rTime').innerHTML = (list.map((t) => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('') || '<option value="" disabled>Sin horarios libres</option>') + `<option value="${FREE_TIME}">Otra hora (libre)…</option>`;
+    if (!list.length) $('#rTime').value = FREE_TIME;
+    $('#rFree').hidden = $('#rTime').value !== FREE_TIME;
   };
+  $('#rTime').onchange = () => { $('#rFree').hidden = $('#rTime').value !== FREE_TIME; if (!$('#rFree').hidden) $('#rFree').focus(); };
   $('#rDate').onchange = loadTimes; loadTimes();
   $('#bStatus').onchange = () => ($('#bReasonWrap').hidden = $('#bStatus').value !== 'cancelled');
   $('#bSave').onclick = async () => {
@@ -424,7 +446,9 @@ async function viewBooking(id) {
   };
   $('#rSave').onclick = async () => {
     $('#rErr').textContent = '';
-    try { await api('/bookings/' + b.id, { method: 'PATCH', body: { date: $('#rDate').value, time: $('#rTime').value, notify: $('#rNotify').checked, force: $('#rForce').checked } }); toast('Turno reprogramado'); viewBooking(b.id); } catch (e) { $('#rErr').textContent = e.message; }
+    const free = $('#rTime').value === FREE_TIME, time = free ? $('#rFree').value : $('#rTime').value;
+    if (free && !/^\d{2}:\d{2}$/.test(time)) { $('#rErr').textContent = 'Escribí la hora en "Otra hora".'; return; }
+    try { await api('/bookings/' + b.id, { method: 'PATCH', body: { date: $('#rDate').value, time, notify: $('#rNotify').checked, force: $('#rForce').checked, ...(free ? { free: true } : {}) } }); toast('Turno reprogramado'); viewBooking(b.id); } catch (e) { $('#rErr').textContent = e.message; }
   };
   $('#coGo')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await api('/cash/moves', { method: 'POST', body: { type: 'in', method: $('#coMethod').value, amount: $('#coAmt').value, booking_id: b.id } }); toast('Cobro registrado en la caja'); viewBooking(b.id); } catch (err) { toast(err.message, true); e.target.disabled = false; } });
   $('#tOk')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await api('/bookings/' + b.id, { method: 'PATCH', body: { transfer: 'confirm', amount: $('#tAmt').value } }); toast('Transferencia confirmada: le avisamos a la clienta'); viewBooking(b.id); } catch (err) { toast(err.message, true); e.target.disabled = false; } });

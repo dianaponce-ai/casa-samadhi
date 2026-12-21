@@ -1080,3 +1080,26 @@ test('cargar turno: una asesora carga turnos suyos, solo con sus servicios', asy
   await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-05', name: 'Ana', items: [{ service_id: 3, time: '10:00' }] }, pro), (e) => e.status === 403);
   assert.ok(st.audit.some((a) => a.action.startsWith('Cargó el turno') && a.user === 'Trini'));
 });
+
+test('cargar turno: administración elige "Otra hora (libre)" aunque se superponga; la web y las asesoras no', async () => {
+  const st = bare(), env = makeEnv();
+  const admin = { id: 1, email: 'a@a.com', name: 'Admin', role: 'admin', password_hash: 'x$x' };
+  const pro = { id: 2, email: 't@t.com', name: 'Trini', role: 'pro', active: true, password_hash: 'x$x', services: [1, 2], pay: { type: 'comision', percent: 40, base: 0 } };
+  st.staff.push(admin, pro); st.ids.staff = 2;
+  await call(st, env, 'POST', '/api/admin/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', name: 'Ana' }, admin);
+  // 10:45 no es un horario de la grilla y se pisa con el turno de las 10.
+  assert.ok(!(await call(st, env, 'GET', '/api/admin/slots?service=1&date=2026-11-04', undefined, admin)).slots.includes('10:45'));
+  await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-04', name: 'Bea', items: [{ service_id: 1, time: '10:45' }] }, admin), (e) => e.status === 409);
+  const r = await call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-04', name: 'Bea', items: [{ service_id: 1, time: '10:45', free: true }] }, admin);
+  assert.equal(r.booking.start, '2026-11-04 10:45');
+  // Reprogramar a una hora libre también.
+  await call(st, env, 'PATCH', `/api/admin/bookings/${r.booking.id}`, { date: '2026-11-04', time: '10:50', free: true }, admin);
+  assert.equal(st.bookings.find((b) => b.id === r.booking.id).start, '2026-11-04 10:50');
+  await assert.rejects(call(st, env, 'PATCH', `/api/admin/bookings/${r.booking.id}`, { date: '2026-11-04', time: '10:55' }, admin), (e) => e.status === 409);
+  // Una asesora sola no puede saltear la grilla con "free".
+  await assert.rejects(call(st, env, 'POST', '/api/admin/bookings', { date: '2026-11-04', name: 'Caro', items: [{ service_id: 1, time: '10:45', free: true }] }, pro), (e) => e.status === 409);
+  // La web sigue ofreciendo solo los horarios libres de la grilla.
+  const web = await call(st, env, 'GET', '/api/availability?service=1&days=2');
+  assert.ok(web.days.every((d) => d.slots.every((t) => /:(00|30)$/.test(t))));
+  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 2, date: '2026-11-05', time: '10:45', free: true, ...who }), (e) => e.status === 409);
+});
