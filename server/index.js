@@ -180,8 +180,8 @@ app.get('/uploads/:name', async (req, res, next) => {
 });
 app.use('/admin', express.static(path.join(ROOT, 'admin'), { index: 'index.html' }));
 // Turnero en su propia dirección (/turnos, el link para Instagram): la misma página, a pantalla completa y directo en la reserva.
-// Páginas de gracias: al reservar y al enviar el comprobante de la transferencia.
-app.get(['/gracias-turno', '/gracias-comprobante'], (req, res) => res.type('html').send(thanksPage(readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), req.path.endsWith('comprobante') ? 'comprobante' : 'turno')));
+// Páginas de gracias: al reservar, al enviar el comprobante de la transferencia y al tocar un botón de WhatsApp.
+app.get(['/gracias-turno', '/gracias-comprobante', '/gracias-whatsapp'], (req, res) => res.type('html').send(thanksPage(readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), req.path.endsWith('comprobante') ? 'comprobante' : req.path.endsWith('whatsapp') ? 'whatsapp' : 'turno')));
 app.get('/turnos', (req, res) => {
   const [p, q = ''] = req.originalUrl.split('?');
   if (p.endsWith('/')) return res.redirect(302, '/turnos' + (q ? '?' + q : '')); // /turnos/ → /turnos

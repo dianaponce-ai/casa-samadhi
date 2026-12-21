@@ -7,7 +7,7 @@ const fmt = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Turnero solo: el link de Instagram (/turnos) abre directo la reserva, sin la web.
 // Páginas de gracias (/gracias-turno y /gracias-comprobante): se ven como el turnero, con su propia dirección para medir conversiones.
-const THANKS = (/\/gracias-(turno|comprobante)(\.html)?\/?$/.exec(location.pathname) || [])[1] || (['turno', 'comprobante'].includes(new URLSearchParams(location.search).get('gracias')) ? new URLSearchParams(location.search).get('gracias') : '');
+const THANKS = (/\/gracias-(turno|comprobante|whatsapp)(\.html)?\/?$/.exec(location.pathname) || [])[1] || (['turno', 'comprobante', 'whatsapp'].includes(new URLSearchParams(location.search).get('gracias')) ? new URLSearchParams(location.search).get('gracias') : '');
 const SOLO = !!THANKS || /\/turnos(\.html)?\/?$/.test(location.pathname) || /^#turnos/.test(location.hash) || new URLSearchParams(location.search).has('turnos');
 // De dónde llegó la clienta (UTM, fbclid, gclid): se guarda 30 días y viaja con la reserva (para Nifty y las campañas).
 (function captureOrigin() {
@@ -623,10 +623,11 @@ async function downloadIcs(token) {
 
 // ── Páginas de gracias ───────────────────────────────────
 // Dirección propia (para medir conversiones en Meta). El código del turno NO va en la dirección (el pixel la manda a Meta): queda en el navegador.
-const thanksUrl = (kind) => (location.protocol === 'file:' || /\.html?$/.test(location.pathname) && !/gracias-/.test(location.pathname) ? `${location.pathname.replace(/gracias-(turno|comprobante)\.html$/, 'index.html')}?turnos&gracias=${kind}` : `/gracias-${kind}`);
+const thanksUrl = (kind) => (location.protocol === 'file:' || /\.html?$/.test(location.pathname) && !/gracias-/.test(location.pathname) ? `${location.pathname.replace(/gracias-(turno|comprobante|whatsapp)\.html$/, 'index.html')}?turnos&gracias=${kind}` : `/gracias-${kind}`);
 // Pausa breve antes de cambiar de página, para que el pixel termine de mandar el evento anterior (InitiateCheckout).
 function goThanks(kind, token) { try { sessionStorage.setItem('cs-gracias', token); } catch {} setTimeout(() => { location.href = thanksUrl(kind); }, 300); }
 async function showThanks(kind) {
+  if (kind === 'whatsapp') return showThanksWa();
   let token = ''; try { token = sessionStorage.getItem('cs-gracias') || ''; } catch {}
   const title = kind === 'comprobante' ? '¡Gracias!' : '¡Gracias por reservar!';
   document.title = `${title} · Casa Samadhi`;
@@ -657,6 +658,19 @@ async function showThanks(kind) {
     if (kind === 'turno') px('Schedule', { ...meta, value: b?.price || 0, currency: 'ARS' });
     else pxc('ComprobanteEnviado', { ...meta, value: b?.transfer?.amount || b?.deposit_due || 0, currency: 'ARS' });
   }
+}
+/** Gracias por escribirnos (después de tocar un botón de WhatsApp). El evento Contact ya salió con el clic. */
+function showThanksWa() {
+  let link = ''; try { link = sessionStorage.getItem('cs-wa') || ''; } catch {}
+  if (!/^https:\/\/wa\.me\/\d+(\?text=[^"'<>\s]*)?$/.test(link)) link = wa(SITE.site.whatsapp, 'Hola! Quiero hacer una consulta.');
+  const title = '¡Gracias por escribirnos!';
+  document.title = `${title} · Casa Samadhi`;
+  openDrawer(`${head(title)}<div class="dbody"><div class="status thanks">
+      <span class="pill ok">Consulta por WhatsApp</span>
+      <div class="big">Te respondemos por WhatsApp</div>
+      <p>Te abrimos el chat en otra pestaña. Si no se abrió, tocá el botón de abajo.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><a class="btn solid" href="${esc(link)}" target="_blank" rel="noopener" data-wa-again>Abrir WhatsApp</a><button class="btn" data-book>Reservar un turno</button></div>
+    </div></div>`, { label: title });
 }
 /** Sube el comprobante (foto achicada en el navegador, o PDF de hasta 3 MB). */
 async function readProof(file) {
@@ -894,7 +908,20 @@ function route() {
 function bind() {
   document.addEventListener('click', async (e) => {
     const t = e.target;
-    if (t.closest('a[href^="https://wa.me"]')) px('Contact', { content_name: 'WhatsApp' });
+    const waLink = t.closest('a[href^="https://wa.me"]');
+    if (waLink) {
+      // Clic a WhatsApp: evento Contact (con el servicio) y, fuera de una reserva en curso, página de gracias propia
+      // (/gracias-whatsapp) para medir la conversión por URL en Meta. WhatsApp se abre en otra pestaña.
+      const id = waLink.id || '', cat = /headspa/i.test(id) ? 'rituales' : /mani/i.test(id) ? 'manicuria' : 'general';
+      px('Contact', { content_name: 'WhatsApp', content_category: cat });
+      if (!THANKS && !$('#drawer').classList.contains('on')) {
+        e.preventDefault();
+        try { sessionStorage.setItem('cs-wa', waLink.href); } catch {}
+        window.open(waLink.href, '_blank', 'noopener');
+        goThanks('whatsapp', '');
+        return;
+      }
+    }
     const act = t.closest('[data-act]')?.dataset.act;
     if (act) { const [k, v] = act.split(':'); if (k === 'book') openBooking({ serviceId: svcBySlug(v)?.id }); if (k === 'cat') openBooking({ category: v }); return; }
     const wk = t.closest('[data-work]'); if (wk) { const [sid, i] = wk.dataset.work.split(':'); return openWork(sid, Number(i)); }

@@ -28,5 +28,6 @@ if (!real) {
   writeFileSync(path.join(OUT, 'turnos.html'), turnosPage(html));
   writeFileSync(path.join(OUT, 'gracias-turno.html'), thanksPage(html, 'turno'));
   writeFileSync(path.join(OUT, 'gracias-comprobante.html'), thanksPage(html, 'comprobante'));
+  writeFileSync(path.join(OUT, 'gracias-whatsapp.html'), thanksPage(html, 'whatsapp'));
   console.log('Versión real: web, turnero, páginas de gracias y panel en dist/vercel; la API va con la base de datos.');
 }
