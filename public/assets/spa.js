@@ -651,8 +651,11 @@ async function showThanks(kind) {
   // Conversión para Meta (una sola vez por turno)
   const k = `cs-px-${kind}-${token}`; let done = false; try { done = !!sessionStorage.getItem(k); sessionStorage.setItem(k, '1'); } catch {}
   if (!done) {
-    if (kind === 'turno') px('Schedule', { content_name: b?.service_name || '', value: b?.price || 0, currency: 'ARS' });
-    else pxc('ComprobanteEnviado', { value: b?.transfer?.amount || b?.deposit_due || 0, currency: 'ARS' });
+    // content_category: 'manicuria' o 'rituales' (head spa), para medir cada campaña por separado.
+    const its = b?.items || [], cats = [...new Set(its.map((it) => it.category).filter(Boolean))];
+    const meta = { content_name: b?.service_name || '', content_category: cats.join(','), content_ids: its.map((it) => it.slug).filter(Boolean), content_type: 'product', num_items: its.length || 1 };
+    if (kind === 'turno') px('Schedule', { ...meta, value: b?.price || 0, currency: 'ARS' });
+    else pxc('ComprobanteEnviado', { ...meta, value: b?.transfer?.amount || b?.deposit_due || 0, currency: 'ARS' });
   }
 }
 /** Sube el comprobante (foto achicada en el navegador, o PDF de hasta 3 MB). */

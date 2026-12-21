@@ -507,6 +507,8 @@ export function publicSite(st, env) {
 /** Los turnos que se reservaron juntos (varios servicios en una misma reserva). */
 export const groupOf = (st, b) => (b.group ? st.bookings.filter((x) => x.group === b.group) : [b]).sort((a, c) => a.start.localeCompare(c.start) || a.id - c.id);
 const sum = (list, k) => list.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+/** Categoría y slug del servicio de un turno (para los eventos del Meta Pixel: separan head spa de manicuría). */
+const svcMeta = (st, id) => { const s = st.services.find((x) => x.id === id); return { category: s?.category || '', slug: s?.slug || '' }; };
 /** Una reserva vista como un todo: suma precios y señas y lista cada servicio. Es lo que ven la clienta y los emails. */
 function groupView(st, b) {
   const list = groupOf(st, b);
@@ -516,7 +518,7 @@ function groupView(st, b) {
     service_name: list.map((x) => x.service_name).join(' + '),
     duration: sum(list, 'duration'), price: sum(list, 'price'), deposit: sum(list, 'deposit'), deposit_due: sum(list, 'deposit_due'), deposit_paid: sum(list, 'deposit_paid'), gift_applied: sum(list, 'gift_applied'),
     pro_name: [...new Set(list.map((x) => x.pro_name).filter(Boolean))].join(' y '),
-    items: list.map((x) => ({ id: x.id, code: x.code, service_name: x.service_name, start: x.start, duration: x.duration, price: x.price, pro_name: x.pro_name || '', status: x.status, status_label: BOOKING_STATUS[x.status] })),
+    items: list.map((x) => ({ id: x.id, code: x.code, service_name: x.service_name, ...svcMeta(st, x.service_id), start: x.start, duration: x.duration, price: x.price, pro_name: x.pro_name || '', status: x.status, status_label: BOOKING_STATUS[x.status] })),
   };
 }
 /** Datos para transferir la seña: los de la asesora que cobra (si los tiene) o los de la casa. */
