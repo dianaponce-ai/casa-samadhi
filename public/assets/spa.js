@@ -1100,10 +1100,16 @@ async function handleReturn() {
   if (p.get('simulado')) { showSimPay(kind, token); return true; }
   const pid = p.get('payment_id') || p.get('collection_id');
   if (pid) { try { await api('/api/pay/confirm', { kind, token, payment_id: pid }); } catch {} }
-  const rejected = p.get('status') === 'rejected' || p.get('collection_status') === 'rejected';
-  if (kind === 'booking' && !['approved', 'pending', 'in_process'].includes(p.get('collection_status') || p.get('status'))) visit.problem('pago');
-  if (kind === 'gift') showGift(token, null, true); else if (rejected) showBooking(token); else { goThanks('turno', token); return true; }
-  if (rejected) toast('El pago no se aprobó. Podés intentar de nuevo.');
+  const status = p.get('collection_status') || p.get('status') || '', rejected = status === 'rejected';
+  if (kind === 'gift') { showGift(token, null, true); if (rejected) toast('El pago no se aprobó. Podés intentar de nuevo.'); return true; }
+  // A la página de gracias (la conversión Schedule) solo se llega si pagó o el pago se está acreditando.
+  // Quien vuelve sin pagar ve su turno, con el botón para pagar la seña. Si ya figura confirmado (por el webhook), pagó.
+  let paid = ['approved', 'pending', 'in_process', 'authorized'].includes(status);
+  if (!paid) try { paid = (await api('/api/bookings/' + encodeURIComponent(token))).booking.status === 'confirmed'; } catch {}
+  if (paid) { goThanks('turno', token); return true; }
+  visit.problem('pago');
+  showBooking(token);
+  toast(rejected ? 'El pago no se aprobó. Podés intentar de nuevo.' : 'Todavía falta pagar la seña.');
   return true;
 }
 
