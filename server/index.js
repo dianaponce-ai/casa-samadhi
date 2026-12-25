@@ -7,10 +7,10 @@ import { saveImage, deleteImage, readImage } from './lib/images.js';
 import { waitUntil } from '@vercel/functions';
 import crypto from 'node:crypto';
 import { config, ROOT } from './lib/config.js';
-import { state, withState, kind, init } from './lib/store.js';
+import { state, withState, kind, init, visits } from './lib/store.js';
 import { sendEmail } from './lib/mail.js';
 import { createPayment, readPayment } from './integrations/mercadopago.js';
-import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor } from './core/spa-core.js';
+import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor, saveVisit, VISIT_DAYS, addDays, dayKey, localNow } from './core/spa-core.js';
 
 // ── Contraseñas y sesiones ───────────────────────────────
 export function hashPassword(pw) {
@@ -49,6 +49,7 @@ export const env = {
   saveImage,
   deleteImage,
   niftySend,
+  visits,
   google: { details: googleDetails, search: googleSearch },
   googleKey: process.env.GOOGLE_PLACES_API_KEY || '',
 };
@@ -106,6 +107,10 @@ app.post('/api/bookings/:token/transfer-sent', limit(10, 15));
 app.post(['/api/admin/login', '/api/account/login'], limit(10, 15));
 app.post('/api/account/register', limit(8, 60));
 app.post(['/api/account/forgot', '/api/account/reset'], limit(6, 30));
+
+// Embudo de reservas: el paso al que llegó una visita. No usa el estado, así no espera ni frena a las reservas.
+// El límite es alto porque en el celular muchas personas comparten la misma IP.
+app.post('/api/visita', limit(600, 15), async (req, res, next) => { try { res.json(await saveVisit(env, req.body)); } catch (e) { next(e); } });
 
 // Webhook de Mercado Pago: se consulta el pago a Mercado Pago (no se confía en lo que llega).
 // Se responde al terminar: en Vercel la función se congela apenas responde.
@@ -240,6 +245,7 @@ export async function maintain(force = false) {
   if (force || Date.now() - lastTick > 60e3) { lastTick = Date.now(); await runTick(); out.tareas = true; }
   if (force) out.nifty = await sendNifty();
   else await sendNifty();
+  if (force) await visits.prune(addDays(dayKey(localNow(env)), -VISIT_DAYS)).catch((e) => console.error('Visitas:', e.message));
   out.google = await refreshGoogle().catch((e) => (console.error('Google:', e.message), false));
   return out;
 }

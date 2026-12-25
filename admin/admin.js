@@ -61,13 +61,13 @@ ROOT.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]
 // El menú de la izquierda, en tres secciones: Turnos, CRM y Administración.
 // El menú de la izquierda, en cuatro grupos.
 const NAV_GROUPS = [
-  ['Administración', [['resumen', 'Resumen'], ['caja', 'Caja y facturación'], ['ganancias', 'Ganancias y pérdidas'], ['historial', 'Historial de cambios']]],
+  ['Administración', [['resumen', 'Resumen'], ['embudo', 'Embudo de reservas'], ['caja', 'Caja y facturación'], ['ganancias', 'Ganancias y pérdidas'], ['historial', 'Historial de cambios']]],
   ['Turnos y servicios', [['agenda', 'Agenda'], ['turnos', 'Turnos'], ['servicios', 'Servicios'], ['horarios', 'Horarios y bloqueos'], ['giftcards', 'Gift cards'], ['eventos', 'Eventos']]],
   ['CRM', [['clientas', 'Clientas'], ['emails', 'Emails'], ['arrepentimientos', 'Arrepentimientos']]],
   ['Configuración', [['configuracion', 'Configuración general'], ['asesoras', 'Asesoras de belleza'], ['usuarios', 'Usuarios']]],
 ];
 const SECTIONS = NAV_GROUPS.flatMap(([, l]) => l);
-const ADMIN_ONLY = new Set(['configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias']);
+const ADMIN_ONLY = new Set(['configuracion', 'usuarios', 'asesoras', 'asesora', 'historial', 'ganancias', 'embudo']);
 // Lo que ve una asesora: solo sus turnos, sus servicios, sus comisiones y lo que hizo.
 const PRO_SECTIONS = [['inicio', 'Inicio'], ['perfil', 'Mi perfil'], ['agenda', 'Mi agenda'], ['horarios', 'Mis días y horarios'], ['turnos', 'Mis turnos'], ['clientas', 'Mis clientas'], ['misservicios', 'Mis servicios'], ['comisiones', 'Mis comisiones'], ['actividad', 'Mi actividad']];
 const PRO_ALLOWED = new Set([...PRO_SECTIONS.map(([k]) => k), 'turno', 'clienta']);
@@ -88,7 +88,7 @@ function route() {
   const view = $('#view');
   view.innerHTML = '<p class="muted">Cargando…</p>';
   const fn = { agenda: () => viewAgenda(id), resumen: viewDashboard, turnos: viewBookings, turno: () => viewBooking(id), clientas: viewClients, clienta: () => viewClient(decodeURIComponent(id || '')), servicios: viewServices, horarios: () => (isPro() ? viewMySchedule() : viewHours()), giftcards: viewGifts, giftcard: () => viewGift(id), eventos: viewEvents, emails: viewEmails, arrepentimientos: viewWithdrawals, configuracion: viewSettings, usuarios: viewUsers,
-    asesoras: viewPros, asesora: () => viewPro(id), caja: () => viewCash(id), ganancias: viewPnl, historial: viewAudit, inicio: viewProHome, perfil: viewMyProfile, misservicios: viewProServices, comisiones: () => viewCommissions(id), actividad: viewProActivity }[sec] || viewAgenda;
+    asesoras: viewPros, asesora: () => viewPro(id), caja: () => viewCash(id), ganancias: viewPnl, embudo: viewFunnel, historial: viewAudit, inicio: viewProHome, perfil: viewMyProfile, misservicios: viewProServices, comisiones: () => viewCommissions(id), actividad: viewProActivity }[sec] || viewAgenda;
   Promise.resolve(fn()).catch((err) => { view.innerHTML = `<div class="notice">${esc(err.message)}</div>`; });
   view.focus({ preventScroll: true });
   if (EMBED) EMBED.scrollTop?.(); else window.scrollTo(0, 0);
@@ -292,6 +292,33 @@ async function viewPnl() {
       ${r.months.map((m) => `<tr class="${m.month === r.current ? 'cur' : ''}"><td><b>${monthName(m.month)}</b>${m.month === r.current ? ' <span class="pill s-confirmed">En curso</span>' : ''}</td><td class="r n">${m.bookings || '—'}</td><td class="r n">${money(m.turnover)}</td><td class="r n">${m.clients || '—'}</td><td class="r n">${money(m.income)}</td><td class="r n">${money(m.expenses)}</td><td class="r n">${money(m.commissions)}</td><td class="r n ${m.result < 0 ? 'warn' : ''}"><b>${m.result ? fmt(m.result) : '—'}</b></td></tr>`).join('')}
       <tr class="tot"><td><b>Total 12 meses</b></td><td class="r n"><b>${r.total.bookings}</b></td><td class="r n"><b>${fmt(r.total.turnover)}</b></td><td class="r n"><b>${r.total.clients}</b></td><td class="r n"><b>${fmt(r.total.income)}</b></td><td class="r n"><b>${fmt(r.total.expenses)}</b></td><td class="r n"><b>${fmt(r.total.commissions)}</b></td><td class="r n ${r.total.result < 0 ? 'warn' : ''}"><b>${fmt(r.total.result)}</b></td></tr></table></div>
     <p class="small muted" style="margin-top:10px">Turnos y total en turnos: los realizados en el mes (precio de lista). Clientas: distintas que vinieron ese mes; en el total, distintas en los 12 meses. Para que los egresos estén completos, cargá los gastos en Caja y facturación.</p>`;
+}
+
+// ── Embudo de reservas ───────────────────────────────────
+const fnl = { days: 30, canal: '' };
+async function viewFunnel() {
+  const r = await api(`/embudo?days=${fnl.days}${fnl.canal ? `&canal=${fnl.canal}` : ''}`);
+  const pct = (n) => (r.total ? `${Math.round((n / r.total) * 100)}%` : '—');
+  const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-fnl="${k}:${v}" aria-pressed="${String(fnl[k]) === String(v)}">${l}</button>`).join('')}</div>`;
+  const kpi = (l, v, sub, cls = '') => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${num(v)}</div><div class="l">${sub}</div></div>`;
+  const U = r.unpaid;
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Embudo de reservas</h1><div class="sub">Hasta dónde llegó cada persona que entró a reservar, y por qué no pudo.</div></div></div>
+    <div class="stats-filter" style="margin-bottom:14px">${seg('days', [[7, '7 días'], [30, '30 días'], [90, '90 días']])}${seg('canal', [['', 'Todos'], ['Meta', 'Meta'], ['Google', 'Google'], ['Otro', 'Otros']])}</div>
+    <div class="grid g4" style="margin-bottom:14px">
+      ${kpi('Quisieron agendar y no confirmaron', r.wanted, 'buscaron día y horario', 'accent')}
+      ${kpi('Tuvieron un problema', r.blocked, 'ver los motivos abajo')}
+      ${kpi('Reservaron sin pagar la seña', U.total, 'reservas vencidas')}
+      ${kpi('Escribieron por WhatsApp', r.whatsapp, 'sin turno confirmado en la web')}
+    </div>
+    ${r.total ? `<div class="card tablewrap" style="margin-bottom:14px"><h2>Paso a paso</h2><table class="fnl"><tr><th>Paso</th><th class="r">Personas</th><th></th><th class="r">Se quedaron acá</th></tr>
+      ${r.steps.map((s) => `<tr><td>${esc(s.label)}</td><td class="r n"><b>${num(s.n)}</b></td><td class="fnl-bar"><span><i style="width:${r.total ? (s.n / r.total) * 100 : 0}%"></i></span><small>${pct(s.n)}</small></td><td class="r">${s.stayed ? `<b class="n">${num(s.stayed)}</b><div class="small muted">${esc(s.left)}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table></div>
+    <div class="card" style="margin-bottom:14px"><h2>Por qué no pudieron</h2>${r.reasons.length ? `<table>${r.reasons.map((x) => `<tr><td>${esc(x.label)}</td><td class="r n"><b>${num(x.n)}</b></td></tr>`).join('')}</table>` : '<p class="muted">Nadie tuvo problemas en este período.</p>'}</div>
+    <div class="card tablewrap" style="margin-bottom:14px"><h2>Por campaña</h2><table><tr><th>Campaña</th><th class="r">Entraron</th><th class="r">Buscaron horario</th><th class="r">Quisieron reservar</th><th class="r">Con problemas</th><th class="r">Reservaron</th><th class="r">Confirmados</th></tr>
+        ${r.campaigns.map((c) => `<tr><td>${esc(c.name || 'Sin nombre de campaña')}<div class="small muted">${esc(c.canal)}</div></td><td class="r n">${num(c.visits)}</td><td class="r n">${num(c.searched)}</td><td class="r n">${num(c.tried)}</td><td class="r n">${num(c.blocked)}</td><td class="r n">${num(c.booked)}</td><td class="r n"><b>${num(c.confirmed)}</b></td></tr>`).join('')}</table></div>` : '<div class="card" style="margin-bottom:14px"><p class="muted">Todavía no hay visitas medidas en este período. Los pasos se cuentan desde que se publicó esta sección.</p></div>'}
+    <div class="card tablewrap"><h2>Reservaron y no pagaron la seña</h2>${U.list.length ? `<table>${U.list.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}<div class="small muted">${esc(b.phone)}</div></td><td>${esc(b.service)}<div class="small muted">${shortWhen(b.start)}</div></td><td class="r small muted">Reservó el ${at(b.created_at)}</td></tr>`).join('')}</table>${U.total > U.list.length ? `<p class="small muted" style="margin-top:8px">Se muestran las últimas ${U.list.length} de ${num(U.total)}.</p>` : ''}` : '<p class="muted">Ninguna reserva venció sin seña en este período.</p>'}</div>
+    <p class="small muted" style="margin-top:10px">Cada persona se cuenta una vez por día y por navegador, sin guardar sus datos. El nombre de la campaña sale del utm_campaign del anuncio.</p>`;
+  $$('[data-fnl]').forEach((b) => (b.onclick = () => { const [k, v] = b.dataset.fnl.split(':'); fnl[k] = k === 'days' ? Number(v) : v; viewFunnel().catch((e) => toast(e.message, true)); }));
+  $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 
 // ── Resumen ──────────────────────────────────────────────
@@ -981,7 +1008,7 @@ async function viewSettings() {
         ${NF.last_error ? `<p class="err">Último error: ${esc(NF.last_error)}</p>` : ''}<p class="err" id="nfErr"></p>
         <div class="actions"><button class="btn" id="nfTest">Probar conexión</button><button class="btn primary" id="nfSave">Guardar integración</button></div></div>` : ''}
       <div class="card form" id="trCard"><h2>Google Analytics y Tag Manager</h2>
-        <p class="small muted">Pegá el ID (o el código entero que te da Google: se queda con el ID). La web los carga en todas las páginas: inicio, turnero y páginas de gracias. Los eventos de la reserva también llegan (ver servicio, iniciar reserva, turno reservado, comprobante enviado, WhatsApp).</p>
+        <p class="small muted">Pegá el ID (o el código entero que te da Google: se queda con el ID). La web los carga en todas las páginas: inicio, turnero y páginas de gracias. Los eventos de la reserva también llegan (ver servicio, elegir horario, quiso reservar, no pudo reservar, iniciar reserva, turno reservado, comprobante enviado, WhatsApp).</p>
         <div class="row">${inp('tracking.ga4', 'Google Analytics 4 · ID de medición', S.tracking?.ga4 || '', 'placeholder="G-XXXXXXXXXX"')}${inp('tracking.gtm', 'Google Tag Manager · ID del contenedor', S.tracking?.gtm || '', 'placeholder="GTM-XXXXXXX"')}</div>
         <p class="small muted">Si Analytics ya está configurado dentro de Tag Manager, cargá solo el de Tag Manager para no contar las visitas dos veces. Se guarda con "Guardar cambios".</p></div>
       ${GG ? `<div class="card form" id="ggCard"><h2>Reseñas de Google</h2>

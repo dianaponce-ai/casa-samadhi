@@ -31,7 +31,7 @@ function loadTracking(T = {}) {
   if (T.ga4 && /^G-[A-Z0-9]+$/.test(T.ga4) && !GA4) { GA4 = T.ga4; add('https://www.googletagmanager.com/gtag/js?id=' + GA4); gtag('js', new Date()); gtag('config', GA4); }
 }
 // Los mismos eventos que el Meta Pixel, con nombres de Google (GA4) y en el dataLayer (Tag Manager).
-const GA_EVENTS = { ViewContent: 'view_item', Purchase: 'purchase', InitiateCheckout: 'begin_checkout', Schedule: 'turno_reservado', Contact: 'contacto_whatsapp', ComprobanteEnviado: 'comprobante_enviado' };
+const GA_EVENTS = { ViewContent: 'view_item', Purchase: 'purchase', InitiateCheckout: 'begin_checkout', Schedule: 'turno_reservado', Contact: 'contacto_whatsapp', ComprobanteEnviado: 'comprobante_enviado', AddToCart: 'add_to_cart', QuisoReservar: 'quiso_reservar', NoPudoReservar: 'no_pudo_reservar' };
 const gev = (ev, data = {}) => {
   try {
     const name = GA_EVENTS[ev] || ev;
@@ -47,6 +47,38 @@ const pxOnce = (key, ev, data) => { try { const k = 'px:' + key; if (localStorag
 /** Foto redonda de la asesora (o sus iniciales; un ícono para "sin preferencia"). */
 const proFace = (p) => p.any ? '<span class="face any" aria-hidden="true">✦</span>'
   : p.photo ? `<img class="face" src="${MEDIA(p.photo)}" alt="" loading="lazy">` : `<span class="face" aria-hidden="true">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase())}</span>`;
+// Embudo de reservas (panel → Embudo de reservas): hasta qué paso llegó la visita y, si no pudo reservar, por qué.
+// Va un código al azar que dura 24 h, sin datos de la clienta. Los mismos pasos salen como eventos a Meta y Google.
+const STEP = { web: 1, turnero: 2, servicio: 3, fecha: 4, horario: 5, intento: 6, reserva: 7 };
+const visit = (() => {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem('cs-visita') || 'null'); } catch {}
+  if (!v?.id || Date.now() - v.at > 864e5) v = { id: Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, '0')).join(''), at: Date.now(), paso: 0, orden: 0, motivo: '', whatsapp: false, avisos: [] };
+  const send = () => {
+    v.orden++;
+    try { localStorage.setItem('cs-visita', JSON.stringify(v)); } catch {}
+    const body = { id: v.id, paso: v.paso, orden: v.orden, motivo: v.motivo, whatsapp: v.whatsapp, origen: origen() };
+    try {
+      if (window.__CASA_API) window.__CASA_API('/api/visita', { method: 'POST', body }).catch(() => {});
+      else fetch('/api/visita', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
+    } catch {}
+  };
+  return {
+    id: v.id,
+    /** Avanza al paso (nunca retrocede) y borra el problema anterior. Devuelve true la primera vez que llega. */
+    step(name) { const n = STEP[name]; if (n <= v.paso) return false; v.paso = n; v.motivo = ''; send(); return true; },
+    /** No pudo seguir: queda el motivo, y sale un evento por cada motivo distinto. */
+    problem(motivo) {
+      if (v.motivo !== motivo) { v.motivo = motivo; send(); }
+      if (!v.avisos.includes(motivo)) { v.avisos.push(motivo); try { localStorage.setItem('cs-visita', JSON.stringify(v)); } catch {} pxc('NoPudoReservar', { motivo }); }
+    },
+    solved(...list) { if (v.motivo && (!list.length || list.includes(v.motivo))) { v.motivo = ''; send(); } },
+    whatsapp() { if (!v.whatsapp) { v.whatsapp = true; v.paso = v.paso || 1; send(); } },
+  };
+})();
+const viewService = (s) => { visit.step('servicio'); px('ViewContent', { content_name: s.name, content_category: s.category, content_ids: [s.slug], content_type: 'product', value: s.price || 0, currency: 'ARS' }); };
+/** Datos de los servicios elegidos, para los eventos de Meta y Google. */
+const itemsData = (items) => ({ content_name: items.map((it) => it.service.name).join(' + '), content_category: [...new Set(items.map((it) => it.service.category))].join(','), content_ids: items.map((it) => it.service.slug), content_type: 'product', num_items: items.length, value: items.reduce((a, it) => a + (it.service.price || 0), 0), currency: 'ARS' });
 const MEDIA = window.__CASA_MEDIA || ((u) => (/^https?:\/\//.test(u) ? u : '/' + String(u || '').replace(/^\//, '')));
 const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const DAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -371,6 +403,7 @@ function openBooking(opts = {}) {
   location.href = turneroUrl({ servicio: s?.slug, seccion: opts.category, regalo: opts.gift });
 }
 function openBookingHere({ serviceId = null, category = null } = {}) {
+  visit.step('turnero');
   if (ACC && !bk.form.email) bk.form = { ...bk.form, name: ACC.customer.name, email: ACC.customer.email, phone: ACC.customer.phone, notes: bk.form.notes || ACC.stats?.lastNotes || '' };
   Object.assign(bk, { step: serviceId ? 2 : 1, info: null, items: [], service: serviceId ? SITE.services.find((s) => s.id === Number(serviceId)) : null, pro: null, days: [], date: '', time: '', errors: {}, error: '', sending: false, filter: category });
   if (!SOLO) setHash('#reservar');
@@ -384,6 +417,7 @@ function freeSlots(d) {
   return d.slots.filter((t) => !bk.items.some((it) => it.date === d.date && toMinC(t) < toMinC(it.time) + it.service.duration && toMinC(it.time) < toMinC(t) + dur));
 }
 async function loadDays(more = false) {
+  visit.step('fecha');
   bk.loading = true; renderBooking();
   try {
     const lock = lockDate();
@@ -393,7 +427,8 @@ async function loadDays(more = false) {
     bk.maxDate = lock || r.maxDate;
     if (!bk.date || !bk.days.some((d) => d.date === bk.date)) bk.date = (bk.days.find((d) => freeSlots(d).length) || bk.days[0] || {}).date || '';
     if (bk.time && !freeSlots(bk.days.find((d) => d.date === bk.date)).includes(bk.time)) bk.time = '';
-  } catch (e) { bk.error = e.message; }
+    if (bk.days.some((d) => freeSlots(d).length)) visit.solved('sin_horarios', 'error'); else visit.problem('sin_horarios');
+  } catch (e) { bk.error = e.message; visit.problem('error'); }
   bk.loading = false; renderBooking();
 }
 const addDay = (k, n) => new Date(Date.parse(k + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -485,6 +520,8 @@ function takeItem() {
   const pros = bk.service.pros || [];
   const proName = bk.pro ? pros.find((p) => p.id === bk.pro)?.name || '' : pros.length === 1 ? pros[0].name : '';
   bk.items.push({ service: bk.service, date: bk.date, time: bk.time, pro: bk.pro || null, proName });
+  if (visit.step('horario')) px('AddToCart', itemsData(bk.items));
+  else visit.solved('horario_ocupado', 'sin_horarios');
   Object.assign(bk, { service: null, pro: null, time: '', days: [], step: 3, error: '' });
   renderBooking();
 }
@@ -497,23 +534,26 @@ function editItem(i) {
 function readBkForm() { const f = $('#bkForm'); if (!f) return; const d = new FormData(f); bk.form = { name: d.get('name') || '', email: d.get('email') || '', phone: d.get('phone') || '', notes: d.get('notes') || '', gift_code: d.get('gift_code') || '', accept: !!d.get('accept') }; if (d.get('pay_method')) bk.payMethod = d.get('pay_method'); }
 async function submitBooking() {
   readBkForm();
+  if (visit.step('intento')) pxc('QuisoReservar', itemsData(bk.items));
   bk.errors = {}; bk.error = '';
   const f = bk.form;
   if (f.name.trim().length < 3) bk.errors.name = 'Escribí tu nombre y apellido.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim())) bk.errors.email = 'Revisá el email: ahí te llega la confirmación.';
   if (f.phone.replace(/\D/g, '').length < 8) bk.errors.phone = 'Dejanos un teléfono con WhatsApp.';
   if (!f.accept) bk.errors.accept = 'Para reservar tenés que aceptar las condiciones.';
-  if (Object.keys(bk.errors).length) { renderBooking(); $('#drawer [aria-invalid="true"]')?.focus(); return; }
+  if (Object.keys(bk.errors).length) { visit.problem('datos'); renderBooking(); $('#drawer [aria-invalid="true"]')?.focus(); return; }
   bk.sending = true; renderBooking();
   try {
     const items = bk.items.map((it) => ({ service_id: it.service.id, date: it.date, time: it.time, pro_id: it.pro || null }));
-    const r = await api('/api/bookings', { items, ...f, gift_code: bk.gift?.code || '', pay_method: bk.payMethod, origen: origen() });
+    const r = await api('/api/bookings', { items, ...f, gift_code: bk.gift?.code || '', pay_method: bk.payMethod, origen: origen(), visita: visit.id });
+    visit.step('reserva'); visit.solved();
     px('InitiateCheckout', { content_name: bk.items.map((it) => it.service.name).join(' + '), num_items: bk.items.length, value: bk.items.reduce((a, it) => a + (it.service.price || 0), 0), currency: 'ARS' });
     bk.items = [];
-    if (r.pay_url) { bk.sending = false; goPay(r.pay_url); return; }
+    if (r.pay_url) { bk.sending = false; setTimeout(() => goPay(r.pay_url), 300); return; } // la misma pausa que goThanks: que los eventos terminen de salir
     goThanks('turno', r.booking.token);
   } catch (e) {
     bk.sending = false;
+    visit.problem(e.data?.motivo || (e.data?.taken ? 'horario_ocupado' : e.data?.errors?.gift_code ? 'gift' : e.data?.errors ? 'datos' : 'error'));
     if (e.data?.taken && bk.items.length === 1) { editItem(0); bk.error = e.message; return; }
     bk.errors = e.data?.errors || {};
     bk.error = Object.keys(bk.errors).every((k) => ['name', 'email', 'phone', 'accept'].includes(k)) && Object.keys(bk.errors).length ? '' : e.message;
@@ -770,7 +810,7 @@ function showSimPay(kind, token) {
 async function simulate(kind, token, result) {
   try {
     const r = await api('/api/pay/simulate', { kind, token, result });
-    if (result === 'rejected') toast('Pago rechazado (prueba)');
+    if (result === 'rejected') { toast('Pago rechazado (prueba)'); if (kind === 'booking') visit.problem('pago'); }
     if (kind === 'gift') showGift(token, r.gift, true); else if (result === 'rejected') showBooking(token, r.booking); else goThanks('turno', token);
   } catch (e) { toast(e.message); }
 }
@@ -914,6 +954,7 @@ function bind() {
       // (/gracias-whatsapp) para medir la conversión por URL en Meta. WhatsApp se abre en otra pestaña.
       const id = waLink.id || '', cat = /headspa/i.test(id) ? 'rituales' : /mani/i.test(id) ? 'manicuria' : 'general';
       px('Contact', { content_name: 'WhatsApp', content_category: cat });
+      visit.whatsapp();
       if (!THANKS && !$('#drawer').classList.contains('on')) {
         e.preventDefault();
         try { sessionStorage.setItem('cs-wa', waLink.href); } catch {}
@@ -978,7 +1019,7 @@ function bind() {
     }
     // Pasos de la reserva
     const pick = t.closest('[data-pick]');
-    if (pick) { bk.info = SITE.services.find((s) => s.id === Number(pick.dataset.pick)) || null; if (bk.info) px('ViewContent', { content_name: bk.info.name, content_category: bk.info.category, content_ids: [bk.info.slug], content_type: 'product', value: bk.info.price || 0, currency: 'ARS' }); renderBooking(); $('#drawer .dbody')?.scrollTo(0, 0); if (SOLO) window.scrollTo(0, Math.min(window.scrollY, $('#drawer').offsetTop)); return; }
+    if (pick) { bk.info = SITE.services.find((s) => s.id === Number(pick.dataset.pick)) || null; if (bk.info) viewService(bk.info); renderBooking(); $('#drawer .dbody')?.scrollTo(0, 0); if (SOLO) window.scrollTo(0, Math.min(window.scrollY, $('#drawer').offsetTop)); return; }
     const choose = t.closest('[data-choose]');
     if (choose) { bk.info = null; bk.service = SITE.services.find((s) => s.id === Number(choose.dataset.choose)); bk.pro = null; bk.step = 2; bk.days = []; bk.time = ''; bk.date = lockDate(); bk.error = ''; renderBooking(); loadDays(); return; }
     const proB = t.closest('[data-pro]'); if (proB) { bk.pro = Number(proB.dataset.pro) || null; bk.time = ''; bk.days = []; return loadDays(); }
@@ -1060,6 +1101,7 @@ async function handleReturn() {
   const pid = p.get('payment_id') || p.get('collection_id');
   if (pid) { try { await api('/api/pay/confirm', { kind, token, payment_id: pid }); } catch {} }
   const rejected = p.get('status') === 'rejected' || p.get('collection_status') === 'rejected';
+  if (kind === 'booking' && !['approved', 'pending', 'in_process'].includes(p.get('collection_status') || p.get('status'))) visit.problem('pago');
   if (kind === 'gift') showGift(token, null, true); else if (rejected) showBooking(token); else { goThanks('turno', token); return true; }
   if (rejected) toast('El pago no se aprobó. Podés intentar de nuevo.');
   return true;
@@ -1085,12 +1127,14 @@ async function start() {
   try { ACC = await api('/api/account/me'); } catch { ACC = null; }
   if (SOLO) startSolo();
   if (THANKS) { showThanks(THANKS); return; }
+  // Quien vuelve por el link de su turno, su cuenta o una gift card no es una visita nueva.
+  if (!new URLSearchParams(location.search).get('pago') && !/^#(turno\/|gift\/|pago|cuenta|clave|olvide)/.test(location.hash)) visit.step('web');
   if (!(await handleReturn())) route();
   if (SOLO && !$('#drawer').classList.contains('on')) {
     // /turnos?servicio=slug abre la plaquita de ese servicio; ?seccion=manicuria filtra; ?regalo=CÓDIGO aplica la gift card.
     const q = new URLSearchParams(location.search), sv = svcBySlug(q.get('servicio') || '');
     openBookingHere({ category: q.get('seccion') || null });
-    if (sv && sv.mode === 'online') { bk.info = sv; renderBooking(); }
+    if (sv && sv.mode === 'online') { bk.info = sv; viewService(sv); renderBooking(); }
     const code = q.get('regalo');
     if (code) { bk.form.gift_code = code; api('/api/giftcards/check', { code }).then((g) => { bk.gift = g; renderBooking(); }).catch(() => {}); }
   }

@@ -6,6 +6,7 @@
 //   env.createPayment({ kind, token, title, amount, email }) → Promise<url>
 //   env.sendEmail({ template, to, subject, html }) → Promise
 //   env.hashPassword(pw) / env.checkPassword(pw, hash)
+//   env.visits.save(visita) / env.visits.list(desde) → pasos de cada visita por la reserva (van aparte del estado)
 import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, TERMS, PROS, WEBMASTER } from './defaults.js';
 import { renderEmail, TEMPLATES, GROUPS, VARS, sampleContext, longDate } from './emails.js';
 
@@ -672,6 +673,7 @@ async function createBooking(st, env, body, customer = null) {
         hold_until: iso(env), reminded: false, refund_pending: false, pay_url: null, payment_id: null, history: [],
       };
       b.attr = originInput(body.origen); // de dónde vino la clienta (para el embudo de Nifty y las campañas)
+      if (isVisitId(body.visita)) b.visit = body.visita; // para saber si esa visita terminó en un turno confirmado
       st.bookings.push(b); made.push(b);
     }
   } catch (err) {
@@ -691,7 +693,7 @@ async function createBooking(st, env, body, customer = null) {
       // Nadie puede cobrar esta seña online (la asesora no tiene Mercado Pago ni cuenta, y la casa tampoco): no se reserva.
       for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
       if (gift && giftTotal) { gift.balance += giftTotal; if (gift.status === 'used') gift.status = 'active'; gift.history.pop(); }
-      fail(409, 'Por ahora este turno no se puede señar online. Escribinos por WhatsApp y te lo reservamos.');
+      fail(409, 'Por ahora este turno no se puede señar online. Escribinos por WhatsApp y te lo reservamos.', { motivo: 'sin_cobro' });
     }
     let holdUntil = env.now() + (Number(st.settings.booking.holdMinutes) || 30) * 60e3;
     if (method === 'transfer') {
@@ -700,7 +702,7 @@ async function createBooking(st, env, body, customer = null) {
       if (holdUntil < env.now() + 30 * 60e3) {
         for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
         if (gift && giftTotal) { gift.balance += giftTotal; if (gift.status === 'used') gift.status = 'active'; gift.history.pop(); }
-        fail(422, mpOn(P) ? 'El turno es muy pronto para esperar una transferencia: pagá la seña con Mercado Pago.' : 'El turno es muy pronto para esperar una transferencia: elegí un horario más adelante o escribinos por WhatsApp.', { errors: { pay_method: 'Muy pronto para transferir' } });
+        fail(422, mpOn(P) ? 'El turno es muy pronto para esperar una transferencia: pagá la seña con Mercado Pago.' : 'El turno es muy pronto para esperar una transferencia: elegí un horario más adelante o escribinos por WhatsApp.', { errors: { pay_method: 'Muy pronto para transferir' }, motivo: 'muy_pronto' });
       }
     }
     for (const b of made) Object.assign(b, { status: method === 'transfer' ? 'pending_transfer' : 'pending_payment', pay_method: method, hold_until: new Date(holdUntil).toISOString() });
@@ -1330,6 +1332,65 @@ function originInput(o) {
   return { canal, fuente: clean(o.fuente, 60), campania: clean(o.campania, 120), pagina: o.pagina === 'turnero' ? 'turnero' : 'web' };
 }
 
+// ── Embudo de reservas ───────────────────────────────────
+// Hasta dónde llegó cada visita y, si no pudo reservar, por qué. La web manda el paso con un código al azar del
+// navegador (dura 24 h): sin nombre, teléfono ni IP. Se guarda aparte del estado, una fila por visita.
+const VISIT_STEPS = [
+  { n: 1, label: 'Entraron a la web o al turnero', left: 'Se fueron sin abrir el turnero' },
+  { n: 2, label: 'Abrieron el turnero', left: 'No eligieron ningún servicio' },
+  { n: 3, label: 'Miraron un servicio', left: 'No buscaron día y horario' },
+  { n: 4, label: 'Buscaron día y horario', left: 'No eligieron un horario' },
+  { n: 5, label: 'Eligieron un horario', left: 'No completaron sus datos' },
+  { n: 6, label: 'Tocaron el botón de reservar', left: 'La reserva no se completó' },
+  { n: 7, label: 'Hicieron la reserva', left: 'No se confirmó (falta la seña o está pendiente)' },
+];
+const VISIT_REASONS = {
+  sin_horarios: 'No había horarios libres', horario_ocupado: 'El horario se ocupó mientras reservaba', datos: 'Le faltó completar o corregir un dato',
+  sin_cobro: 'No había cómo pagar la seña online', muy_pronto: 'El turno era muy pronto para transferir', gift: 'Problema con la gift card',
+  pago: 'Volvió de Mercado Pago sin que se aprobara el pago', error: 'Falló la web o la conexión',
+};
+export const VISIT_DAYS = 400; // cuánto se guardan
+const isVisitId = (v) => typeof v === 'string' && /^[a-z0-9]{12,32}$/.test(v);
+/** Valida lo que manda la web. `orden` numera los avisos de una visita, por si llegan cruzados. */
+export function visitInput(env, body) {
+  const paso = Number(body?.paso), orden = Number(body?.orden);
+  if (!isVisitId(body?.id) || !Number.isInteger(paso) || paso < 1 || paso > VISIT_STEPS.length || !Number.isInteger(orden) || orden < 1 || orden > 1e6) fail(422, 'Visita inválida.');
+  const o = originInput(body.origen);
+  return { id: body.id, day: dayKey(localNow(env)), canal: o.canal, campania: o.campania, paso, orden, motivo: Object.hasOwn(VISIT_REASONS, body.motivo) ? body.motivo : '', whatsapp: body.whatsapp === true };
+}
+export async function saveVisit(env, body) {
+  const v = visitInput(env, body);
+  if (env.visits) await env.visits.save(v);
+  return { ok: true };
+}
+/** Cuántas visitas llegaron a cada paso, dónde se quedaron y por qué no pudieron, por canal y campaña. */
+async function funnelReport(st, env, q) {
+  const days = [7, 30, 90].includes(Number(q.days)) ? Number(q.days) : 30;
+  const canal = ['Meta', 'Google', 'Otro'].includes(q.canal) ? q.canal : '';
+  const from = addDays(dayKey(localNow(env)), 1 - days);
+  const rows = (env.visits ? await env.visits.list(from) : []).filter((v) => !canal || v.canal === canal);
+  const paid = new Set(st.bookings.filter((b) => b.visit && (['confirmed', 'completed', 'no_show', 'attention'].includes(b.status) || b.deposit_paid > 0)).map((b) => b.visit));
+  const done = (v) => paid.has(v.id);
+  const count = (list, fn) => list.reduce((a, v) => a + (fn(v) ? 1 : 0), 0);
+  const open = rows.filter((v) => !done(v));
+  const reasons = Object.entries(VISIT_REASONS).map(([key, label]) => ({ key, label, n: count(open, (v) => v.motivo === key) })).filter((x) => x.n).sort((a, b) => b.n - a.n);
+  const camps = new Map();
+  for (const v of rows) { const k = JSON.stringify([v.canal, v.campania]); if (!camps.has(k)) camps.set(k, []); camps.get(k).push(v); }
+  // Reservas web que vencieron sin seña: salen de los turnos, así que cuentan también las de antes de medir los pasos.
+  const seen = new Set();
+  const unpaid = st.bookings.filter((b) => {
+    if (b.status !== 'expired' || b.source !== 'web' || msToLocal(Date.parse(b.created_at)).slice(0, 10) < from || (canal && (b.attr?.canal || 'Otro') !== canal)) return false;
+    const k = b.group || b.code; if (seen.has(k)) return false; seen.add(k); return true;
+  }).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return {
+    days, canal, from, total: rows.length,
+    steps: [...VISIT_STEPS.map((s) => ({ label: s.label, n: count(rows, (v) => v.paso >= s.n || done(v)), left: s.left, stayed: count(open, (v) => v.paso === s.n) })), { label: 'Turno confirmado', n: count(rows, done), left: '', stayed: 0 }],
+    wanted: count(open, (v) => v.paso >= 4), blocked: count(open, (v) => v.motivo), reasons, whatsapp: count(open, (v) => v.whatsapp),
+    campaigns: [...camps].map(([k, l]) => { const [c, name] = JSON.parse(k); return { canal: c, name, visits: l.length, searched: count(l, (v) => v.paso >= 4 || done(v)), tried: count(l, (v) => v.paso >= 6 || done(v)), blocked: count(l, (v) => v.motivo && !done(v)), booked: count(l, (v) => v.paso >= 7 || done(v)), confirmed: count(l, done) }; }).sort((a, b) => b.visits - a.visits).slice(0, 30),
+    unpaid: { total: unpaid.length, list: unpaid.slice(0, 30).map((b) => { const g = groupView(st, b); return { id: b.id, code: b.code, name: b.name, phone: b.phone, service: g.service_name, start: b.start, created_at: b.created_at }; }) },
+  };
+}
+
 // ── Integración con Nifty (embudo del cliente) ───────────
 // Cada turno nuevo o que cambia se manda a Nifty, firmado con la clave del cliente, sin datos de la clienta.
 // Se envía fuera del bloqueo (server/index.js cada minuto): niftyBatch arma el lote y niftyDone anota el resultado.
@@ -1503,6 +1564,7 @@ export async function handle(st, env, req) {
   ensure(st);
   if (method === 'GET' && path === '/api/site') return ok(publicSite(st, env));
   if (method === 'GET' && path === '/api/availability') return ok(availability(st, env, q.service, q.from, q.days, q.pro, q.ignore));
+  if (method === 'POST' && path === '/api/visita') return ok(await saveVisit(env, body));
   if (method === 'POST' && path === '/api/bookings') return ok(await createBooking(st, env, body, req.customer));
   if (seg[0] === 'bookings' && seg[1]) {
     const b = st.bookings.find((x) => x.token === seg[1]);
@@ -1726,6 +1788,7 @@ export async function handle(st, env, req) {
   if (A[0] === 'cash') return ok(await cashRoute(st, env, method, A, q, body, staff));
   if (A[0] === 'nifty') return ok(await niftyRoute(st, env, method, A, body, staff));
   if (A[0] === 'google') return ok(await googleRoute(st, env, method, A, body, staff));
+  if (A[0] === 'embudo' && method === 'GET') { needAdmin(staff); return ok(await funnelReport(st, env, q)); }
   if (A[0] === 'pnl' && method === 'GET') { needAdmin(staff); return ok(profitAndLoss(st, env, Math.min(36, Math.max(1, Number(q.months) || 12)))); }
   if (A[0] === 'clients' && method === 'POST' && !A[1]) { const r = createClient(st, env, body, staff); audit(st, env, staff, `Cargó a la clienta ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'POST') { const r = await addClientPhoto(st, env, body, staff); audit(st, env, staff, `Sumó fotos de antes y después a ${r.client.name}`); return ok(r); }

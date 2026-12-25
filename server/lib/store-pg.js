@@ -131,6 +131,20 @@ export const files = {
   async remove(name) { await pool.query('DELETE FROM cs_files WHERE name = $1', [name]); },
 };
 
+// ── Visitas del embudo de reservas ───────────────────────
+// Tabla propia: se escribe seguido y no tiene que frenar las reservas ni hacer recargar el estado.
+export const visits = {
+  async save(v) {
+    await init();
+    await pool.query(`INSERT INTO cs_visitas AS a (id, day, canal, campania, paso, orden, motivo, whatsapp) VALUES($1, $2, $3, $4, $5, $6, $7, $8)
+      ON CONFLICT (id) DO UPDATE SET paso = GREATEST(a.paso, excluded.paso), whatsapp = a.whatsapp OR excluded.whatsapp,
+        motivo = CASE WHEN excluded.orden >= a.orden THEN excluded.motivo ELSE a.motivo END, orden = GREATEST(a.orden, excluded.orden)`,
+    [v.id, v.day, v.canal, v.campania, v.paso, v.orden, v.motivo, v.whatsapp]);
+  },
+  async list(from) { await init(); return (await pool.query('SELECT id, day, canal, campania, paso, motivo, whatsapp FROM cs_visitas WHERE day >= $1', [from])).rows; },
+  async prune(before) { await init(); await pool.query('DELETE FROM cs_visitas WHERE day < $1', [before]); },
+};
+
 // ── Arranque: tablas, datos iniciales y clave de las sesiones ──
 // Se hace una vez por copia del servidor; si la base no responde, se reintenta en el próximo pedido.
 let booting = null;
@@ -142,8 +156,10 @@ const boot = () => tx(async (c) => {
   await c.query('CREATE TABLE IF NOT EXISTS cs_state (coll text PRIMARY KEY, json text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
   await c.query('CREATE TABLE IF NOT EXISTS cs_files (name text PRIMARY KEY, type text NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
   await c.query('CREATE TABLE IF NOT EXISTS cs_kv (k text PRIMARY KEY, v text NOT NULL)');
+  await c.query("CREATE TABLE IF NOT EXISTS cs_visitas (id text PRIMARY KEY, day text NOT NULL, canal text NOT NULL, campania text NOT NULL, paso int NOT NULL, orden int NOT NULL, motivo text NOT NULL DEFAULT '', whatsapp boolean NOT NULL DEFAULT false)");
+  await c.query('CREATE INDEX IF NOT EXISTS cs_visitas_day ON cs_visitas (day)');
   // Supabase expone las tablas por su API pública: se activa RLS sin reglas, así solo entra el servidor.
-  for (const t of ['cs_state', 'cs_files', 'cs_kv']) await c.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`);
+  for (const t of ['cs_state', 'cs_files', 'cs_kv', 'cs_visitas']) await c.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`);
   await refresh(c);
   // Sin SESSION_SECRET, la clave de las sesiones se crea una vez y queda en la base (así es la misma en todas las copias).
   if (config.ephemeralSecret) {
