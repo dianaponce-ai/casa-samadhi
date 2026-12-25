@@ -144,12 +144,15 @@ export const FAQ = [
   { q: '¿Hacen eventos privados?', a: 'Sí, **la terraza** se alquila para cumpleaños, celebraciones y encuentros. En el **patio** hacemos los eventos y talleres de la casa. Escribinos por WhatsApp y armamos la propuesta.' },
 ];
 
+/** Quiénes somos, en los términos: sin razón social ni CUIT, con el correo de la casa. */
+export const TERMS_WHO = 'Casa Samadhi · casasamadhi.laplata@gmail.com · Calle 47 N° 679, La Plata, Provincia de Buenos Aires.';
+
 export const TERMS = `## Términos y condiciones
 
 Estas condiciones regulan las reservas de turnos y la compra de gift cards en el sitio de **Casa Samadhi** (Calle 47 N° 679, La Plata). Al reservar o comprar, las aceptás.
 
 ### Quiénes somos
-Casa Samadhi · [Razón social] · CUIT [completar] · Calle 47 N° 679, La Plata, Provincia de Buenos Aires.
+${TERMS_WHO}
 
 ### Turnos y seña
 - Los turnos se confirman con el pago de la seña que se indica al reservar. El resto se abona en la casa el día del turno.

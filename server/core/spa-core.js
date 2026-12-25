@@ -7,7 +7,7 @@
 //   env.sendEmail({ template, to, subject, html }) → Promise
 //   env.hashPassword(pw) / env.checkPassword(pw, hash)
 //   env.visits.save(visita) / env.visits.list(desde) → pasos de cada visita por la reserva (van aparte del estado)
-import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, FAQ_TRANSFER, TERMS, TERMS_TRANSFER, PROS, WEBMASTER } from './defaults.js';
+import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, FAQ_TRANSFER, TERMS, TERMS_TRANSFER, TERMS_WHO, PROS, WEBMASTER } from './defaults.js';
 import { renderEmail, TEMPLATES, GROUPS, VARS, sampleContext, longDate } from './emails.js';
 
 export const STATE_VERSION = 1;
@@ -194,6 +194,11 @@ const MIGRATIONS = {
     const C = st.settings.content;
     for (const f of C?.faq || []) if (f.a && !f.a.includes(FAQ_TRANSFER)) f.a = f.a.replace('lo confirmamos apenas la recibimos.', `lo confirmamos apenas la recibimos. ${FAQ_TRANSFER}`);
     if (C?.terms && !C.terms.includes(TERMS_TRANSFER)) C.terms = C.terms.replace('El resto se abona en la casa el día del turno.', `El resto se abona en la casa el día del turno.\n${TERMS_TRANSFER}`);
+  },
+  'terminos-correo-2026-12': (st) => {
+    // En los términos no van la razón social ni el CUIT: va el correo de la casa.
+    const C = st.settings.content;
+    if (C?.terms) C.terms = C.terms.replace(/^Casa Samadhi · .*CUIT.*$/m, TERMS_WHO);
   },
 };
 /** El usuario web master (sin contraseña hasta que la defina). */

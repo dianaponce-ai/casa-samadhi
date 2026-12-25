@@ -1221,3 +1221,13 @@ test('descuento por transferencia con gift card: sobre lo que falta pagar, y sin
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, gift_code: code, pay_method: 'transfer' });
   assert.equal(r.booking.transfer_discount, 5500); assert.equal(r.booking.price, 54500); assert.equal(r.booking.transfer.amount, 5000);
 });
+
+test('términos: sin razón social ni CUIT, con el correo de la casa, también en estados guardados', async () => {
+  const st = bare(), env = makeEnv();
+  const nuevo = (await call(st, env, 'GET', '/api/site')).terms;
+  const linea = 'Casa Samadhi · casasamadhi.laplata@gmail.com · Calle 47 N° 679, La Plata, Provincia de Buenos Aires.';
+  assert.ok(nuevo.includes(linea));
+  st.settings.content.terms = nuevo.replace(linea, 'Casa Samadhi · [Razón social] · CUIT [completar] · Calle 47 N° 679, La Plata, Provincia de Buenos Aires.');
+  st.meta.migrations = st.meta.migrations.filter((k) => k !== 'terminos-correo-2026-12');
+  assert.equal((await call(st, env, 'GET', '/api/site')).terms, nuevo);
+});

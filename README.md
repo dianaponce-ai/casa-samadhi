@@ -91,6 +91,6 @@ Necesita Node 22 con disco (Railway, Render, un VPS…): sin `DATABASE_URL` guar
 - Horarios de atención (vienen de lunes a sábado de 10 a 19): Panel → Horarios y bloqueos.
 - Duraciones de los servicios que no figuraban en Instagram (manicuría): Panel → Servicios.
 - Seña de cada servicio (arranca en $ 10.000; 0 = sin seña): Panel → Servicios. Política de cancelación (24 h): Panel → Configuración.
-- Razón social y CUIT en los términos: no se editan desde el panel; van en los textos guardados (`settings.content.terms`).
+- Términos y condiciones: "Quiénes somos" muestra el correo de la casa, sin razón social ni CUIT. No se editan desde el panel; van en los textos guardados (`settings.content.terms`).
 - Alias o CBU para las transferencias: Panel → Configuración → Medios de pago (sin eso, la web solo ofrece Mercado Pago).
 - Cargar las asesoras con sus servicios y comisiones: Panel → Asesoras.
