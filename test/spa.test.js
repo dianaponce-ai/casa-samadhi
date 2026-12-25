@@ -1145,3 +1145,32 @@ test('alarma de turnos: notificaciones solo a sesiones abiertas y servicios cono
   pushGone(st, ['https://web.push.apple.com/ana']);
   assert.equal(st.push.subs.length, 1);
 });
+
+test('embudo de reservas: pasos, motivos, campañas y turnos confirmados', async () => {
+  const st = seedState(), env = makeEnv(), rows = [];
+  env.visits = { save: async (v) => { const o = rows.find((x) => x.id === v.id); if (o) Object.assign(o, v); else rows.push(v); }, list: async (from) => rows.filter((v) => v.day >= from) };
+  const adm = { id: 900, email: 'adm@x.com', name: 'Adm', role: 'admin' };
+  const origen = { canal: 'Meta', fuente: 'instagram', campania: 'Head spa' }, id = (n) => 'visita000000' + n;
+  const go = (n, paso, more = {}) => call(st, env, 'POST', '/api/visita', { id: id(n), paso, orden: 1, origen, ...more });
+  await go(1, 1);
+  await go(2, 4, { motivo: 'sin_horarios' });
+  await go(3, 6, { motivo: 'inventado', whatsapp: true, origen: { canal: 'Google' } });
+  await go(4, 7); await go(5, 7);
+  const book = (n, time) => call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time, ...who, origen, visita: id(n) });
+  const paid = await book(4, '10:00'); await book(5, '12:00');
+  await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: paid.booking.token });
+  let r = await call(st, env, 'GET', '/api/admin/embudo?days=7', null, adm);
+  assert.deepEqual(r.steps.map((s) => s.n), [5, 4, 4, 4, 3, 3, 2, 1]);
+  assert.deepEqual(r.steps.map((s) => s.stayed), [1, 0, 0, 1, 0, 1, 1, 0]);
+  assert.deepEqual([r.wanted, r.blocked, r.whatsapp, r.unpaid.total], [3, 1, 1, 0]);
+  assert.deepEqual(r.reasons.map((x) => [x.key, x.n]), [['sin_horarios', 1]]);
+  assert.deepEqual(r.campaigns.map((c) => [c.canal, c.name, c.visits, c.booked, c.confirmed]), [['Meta', 'Head spa', 4, 2, 1], ['Google', '', 1, 0, 0]]);
+  assert.equal((await call(st, env, 'GET', '/api/admin/embudo?canal=Google', null, adm)).total, 1);
+  // La que no pagó vence y aparece para escribirle.
+  env.advance(3 * 3600e3); await tick(st, env);
+  r = await call(st, env, 'GET', '/api/admin/embudo?days=7&canal=Meta', null, adm);
+  assert.deepEqual([r.unpaid.total, r.unpaid.list[0].name], [1, who.name]);
+  await assert.rejects(go(6, 9), (e) => e.status === 422);
+  await assert.rejects(call(st, env, 'POST', '/api/visita', { id: '<b>', paso: 1, orden: 1 }), (e) => e.status === 422);
+  await assert.rejects(call(st, env, 'GET', '/api/admin/embudo', null, { id: 1, email: 'r@x.com', role: 'staff' }), (e) => e.status === 403);
+});

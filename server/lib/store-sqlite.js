@@ -43,5 +43,17 @@ export function withState(fn, save = true) {
   queue = run.catch(() => {});
   return run;
 }
+// Visitas del embudo de reservas: tabla propia, una fila por visita.
+db.exec("CREATE TABLE IF NOT EXISTS visitas (id TEXT PRIMARY KEY, day TEXT NOT NULL, canal TEXT NOT NULL, campania TEXT NOT NULL, paso INTEGER NOT NULL, orden INTEGER NOT NULL, motivo TEXT NOT NULL DEFAULT '', whatsapp INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS visitas_day ON visitas (day);");
+export const visits = {
+  async save(v) {
+    db.prepare(`INSERT INTO visitas(id, day, canal, campania, paso, orden, motivo, whatsapp) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET paso = max(paso, excluded.paso), whatsapp = max(whatsapp, excluded.whatsapp),
+        motivo = CASE WHEN excluded.orden >= orden THEN excluded.motivo ELSE motivo END, orden = max(orden, excluded.orden)`)
+      .run(v.id, v.day, v.canal, v.campania, v.paso, v.orden, v.motivo, v.whatsapp ? 1 : 0);
+  },
+  async list(from) { return db.prepare('SELECT id, day, canal, campania, paso, motivo, whatsapp FROM visitas WHERE day >= ?').all(from).map((v) => ({ ...v, whatsapp: !!v.whatsapp })); },
+  async prune(before) { db.prepare('DELETE FROM visitas WHERE day < ?').run(before); },
+};
 export const kind = 'sqlite';
 export const init = async () => {};

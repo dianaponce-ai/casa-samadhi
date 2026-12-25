@@ -17,6 +17,34 @@ const env = {
   saveImage: async (dataUrl, p, { pdf = false } = {}) => { if (!(pdf ? /^data:(image\/(webp|jpeg|png)|application\/pdf);base64,/ : /^data:image\/(webp|jpeg|png);base64,/).test(String(dataUrl || ''))) throw new C.ApiError(422, pdf ? 'Subí una foto o un PDF.' : 'Elegí una foto (JPG, PNG o WEBP).'); return dataUrl; },
 };
 
+// Embudo de reservas: visitas de ejemplo de los últimos 30 días más las que se hagan en la demo.
+const VKEY = KEY + '-visitas';
+let demoVisits = null;
+function loadVisits() {
+  if (demoVisits) return demoVisits;
+  try { demoVisits = JSON.parse(localStorage.getItem(VKEY)); } catch {}
+  if (Array.isArray(demoVisits)) return demoVisits;
+  let seed = 7; const r = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const today = C.dayKey(C.localNow(env)), reach = [0.7, 0.75, 0.7, 0.65, 0.7, 0.75];
+  const why = { 4: ['sin_horarios', 0.45], 6: ['datos', 0.4], 7: ['pago', 0.5] }, from = [['Meta', 'Head spa'], ['Meta', 'Manicuría'], ['Google', 'Turnos La Plata'], ['Otro', '']];
+  demoVisits = Array.from({ length: 260 }, (_, i) => {
+    const [canal, campania] = from[Math.floor(r() * from.length)];
+    let paso = 1; while (paso < 7 && r() < reach[paso - 1]) paso++;
+    const w = why[paso];
+    return { id: 'demo' + String(i).padStart(12, '0'), day: C.addDays(today, -Math.floor(r() * 30)), canal, campania, paso, orden: 1, motivo: w && r() < w[1] ? w[0] : '', whatsapp: r() < 0.08 };
+  });
+  return demoVisits;
+}
+env.visits = {
+  save: async (v) => {
+    const list = loadVisits(), o = list.find((x) => x.id === v.id);
+    if (!o) list.push(v);
+    else Object.assign(o, { paso: Math.max(o.paso, v.paso), whatsapp: o.whatsapp || v.whatsapp, ...(v.orden >= o.orden ? { motivo: v.motivo, orden: v.orden } : {}) });
+    try { localStorage.setItem(VKEY, JSON.stringify(list)); } catch {}
+  },
+  list: async (from) => loadVisits().filter((v) => v.day >= from),
+};
+
 function seedDemo() {
   const st = C.seedState();
   st.customers = [];
@@ -240,6 +268,6 @@ async function call(path, { method = 'GET', body } = {}) {
 window.__CASA_API = (path, opts) => call(path, opts);
 window.__CASA_ADMIN_API = (path, opts) => call('/api/admin' + path, opts);
 window.__CASA_DEMO_RESET_LINK = () => { const m = [...st.emails].reverse().find((x) => x.template === 'password_reset'); return m ? (m.html.match(/#clave\/[A-Za-z0-9]+/) || [])[0] : null; };
-window.__CASA_RESET = () => { try { localStorage.removeItem(KEY); localStorage.removeItem(KEY + '-cliente'); sessionStorage.removeItem(KEY + '-staff'); } catch {} };
+window.__CASA_RESET = () => { try { localStorage.removeItem(KEY); localStorage.removeItem(VKEY); localStorage.removeItem(KEY + '-cliente'); sessionStorage.removeItem(KEY + '-staff'); } catch {} };
 setInterval(async () => { if (await C.tick(st, env)) save(); }, 30e3);
 C.tick(st, env).then((c) => c && save());
