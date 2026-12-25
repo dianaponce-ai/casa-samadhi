@@ -42,7 +42,7 @@ function bookingRows(b, { contact = false } = {}) {
     !many && b.pro_name ? ['Te atiende', esc(b.pro_name)] : null,
     b.duration ? ['Duración', `${b.duration} min${many ? ' en total' : ''}`] : null,
     contact ? ['Clienta', `${esc(b.name)}<br>${esc(b.phone)}${b.email ? `<br>${esc(b.email)}` : ''}`] : null,
-    b.price ? ['Precio', money(b.price)] : null,
+    b.price ? ['Precio', `${money(b.price)}${b.transfer_discount ? `<br><span style="color:#6d675d;font-size:12px">Con descuento por transferencia (− ${money(b.transfer_discount)})</span>` : ''}`] : null,
     b.gift_applied ? ['Gift card', `− ${money(b.gift_applied)}`] : null,
     b.deposit_paid ? ['Seña pagada', `${money(b.deposit_paid)}${PAY[b.pay_method] ? ` · ${PAY[b.pay_method]}` : ''}`] : null,
     b.price ? ['Resta abonar en la casa', `<b>${money(rest(b))}</b>`] : null,

@@ -280,7 +280,7 @@ test('migración de la carta de manicuría: actualiza, suma y saca servicios sin
   const mani = site.services.filter((s) => s.category === 'manicuria');
   assert.deepEqual(mani.map((s) => s.name), ['Semipermanente', 'Soft gel', 'Dipping', 'Belleza de pies', 'Combo manos y pies', 'Pedicuría', 'Retirado de esmalte']);
   assert.equal(mani[0].id, semi.id);
-  assert.equal(mani[0].price, 20000); assert.equal(mani[0].price_transfer, 22000);
+  assert.equal(mani[0].price, 20000); assert.equal(mani[0].price_transfer, null); // el precio con transferencia se calcula con el descuento
   assert.ok(st.services.find((s) => s.id === trad.id && !s.visible), 'con turnos por delante se oculta');
   assert.ok(!st.services.some((s) => s.slug === 'soft-gel-complejo'));
   assert.ok(mani.every((s) => st.staff.find((u) => u.name === 'Sol').services.includes(s.id)), 'la manicura queda asignada a la carta nueva');
@@ -1173,4 +1173,51 @@ test('embudo de reservas: pasos, motivos, campañas y turnos confirmados', async
   await assert.rejects(go(6, 9), (e) => e.status === 422);
   await assert.rejects(call(st, env, 'POST', '/api/visita', { id: '<b>', paso: 1, orden: 1 }), (e) => e.status === 422);
   await assert.rejects(call(st, env, 'GET', '/api/admin/embudo', null, { id: 1, email: 'r@x.com', role: 'staff' }), (e) => e.status === 403);
+});
+
+test('descuento por transferencia: precios, reserva, vuelta a Mercado Pago y panel', async () => {
+  const st = seedState(), env = makeEnv();
+  const price = async () => (await call(st, env, 'GET', '/api/site')).services.find((s) => s.id === 1).price_transfer;
+  assert.equal(await price(), null); // sin cuenta para recibir transferencias no se ofrece
+  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi' });
+  const site = await call(st, env, 'GET', '/api/site');
+  assert.equal(site.booking.pay.transferDiscount, 10);
+  assert.ok(site.services.filter((s) => s.mode === 'online').every((s) => s.price_transfer === s.price * 0.9));
+  assert.equal(site.services.find((s) => s.mode === 'whatsapp').price_transfer, null);
+
+  // Con Mercado Pago, el precio de siempre.
+  const mp = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal(mp.booking.price, 60000); assert.equal(mp.booking.transfer_discount, 0);
+  // Con transferencia baja el precio y la seña no cambia; el email lo dice.
+  const tr = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, pay_method: 'transfer' });
+  assert.equal(tr.booking.price, 54000); assert.equal(tr.booking.transfer_discount, 6000); assert.equal(tr.booking.transfer.amount, 10000);
+  assert.match(env.sent.find((m) => m.template === 'booking_transfer').html, /Con descuento por transferencia/);
+  // Si después paga con Mercado Pago, vuelve al precio completo.
+  const back = await call(st, env, 'POST', `/api/bookings/${tr.booking.token}/pay-mp`, {});
+  assert.equal(back.booking.price, 60000); assert.equal(back.booking.transfer_discount, 0); assert.equal(back.booking.deposit_due, 10000);
+
+  // Seña igual al precio: también baja, y se restaura.
+  const ret = st.services.find((s) => s.slug === 'retirado-de-esmalte');
+  const r = await call(st, env, 'POST', '/api/bookings', { items: [{ service_id: ret.id, date: '2026-11-06', time: '10:00' }, { service_id: 1, date: '2026-11-06', time: '12:00' }], ...who, pay_method: 'transfer' });
+  assert.equal(r.booking.price, 58500); assert.equal(r.booking.transfer.amount, 14500);
+  assert.equal((await call(st, env, 'POST', `/api/bookings/${r.booking.token}/pay-mp`, {})).booking.deposit_due, 15000);
+
+  // En 0 no hay descuento.
+  st.settings.pay.transferDiscount = 0;
+  assert.equal(await price(), null);
+  assert.equal((await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-07', time: '10:00', ...who, pay_method: 'transfer' })).booking.price, 60000);
+});
+
+test('descuento por transferencia con gift card: sobre lo que falta pagar, y sin duplicar el saldo si la reserva falla', async () => {
+  const st = seedState(), env = makeEnv();
+  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi' });
+  const g = await call(st, env, 'POST', '/api/giftcards', { service_id: 1, buyer_name: 'Pedro Paz', buyer_email: 'pedro@ejemplo.com', accept: true });
+  const code = (await call(st, env, 'POST', '/api/pay/simulate', { kind: 'gift', token: g.gift.token })).gift.code;
+  st.giftcards[0].balance = 5000;
+  // Turno muy cercano: no se puede transferir y el saldo vuelve una sola vez.
+  st.settings.booking.minNoticeHours = 0;
+  await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-03', time: '10:00', ...who, gift_code: code, pay_method: 'transfer' }), (e) => e.status === 422);
+  assert.equal(st.giftcards[0].balance, 5000);
+  const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, gift_code: code, pay_method: 'transfer' });
+  assert.equal(r.booking.transfer_discount, 5500); assert.equal(r.booking.price, 54500); assert.equal(r.booking.transfer.amount, 5000);
 });

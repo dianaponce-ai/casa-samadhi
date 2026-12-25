@@ -658,3 +658,25 @@ body.lb-on { overflow: hidden; }
 .pro-card .ps, .pro-one .ps { display: block; font-size: 11px; color: var(--suave); line-height: 1.3; }
 .pro-one { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--oliva-l, var(--linea)); border-radius: 16px; background: var(--papel); }
 .pro-one .face { margin: 0; }
+
+/* Descuento por transferencia: barra de arriba, precios y aviso "no te vayas" */
+.promo { display: block; position: relative; z-index: 3; background: var(--negro); color: var(--marfil); text-align: center; padding: 9px 16px; font-size: 13px; letter-spacing: .06em; line-height: 1.35; text-decoration: none; }
+.promo b { font-weight: 560; letter-spacing: .1em; color: #e6c98d; }
+.promo:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ritual .meta .price small { display: block; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--suave); }
+.ritual .meta .price.tr, .menu .pr.tr, .plaque .pp.tr { color: var(--oliva); font-weight: 560; }
+.drawer .svc .p small { color: var(--oliva); }
+.paym .off { font-style: normal; font-size: 11px; letter-spacing: .06em; white-space: nowrap; margin-left: 4px; padding: 2px 8px; border-radius: 999px; background: var(--oliva); color: var(--marfil); }
+.dfoot .sum.off { color: var(--oliva); }
+.kv dd small { font-size: 12px; color: var(--suave); }
+.stay { position: relative; width: min(400px, 100%); max-height: 100%; overflow: auto; background: var(--marfil); border-radius: 22px; padding: 34px 26px 24px; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.stay .close { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; display: grid; place-items: center; }
+.stay .close svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.3; }
+.stay-k { font-family: var(--serif); font-style: italic; font-size: 24px; line-height: 1; color: var(--dorado); }
+.stay h3 { font-family: var(--display); font-size: 36px; line-height: 1.1; }
+.stay p { margin: 0; }
+.stay-n { font-family: var(--display); font-size: 60px; line-height: 1; color: var(--oliva); }
+.stay .btn { margin-top: 12px; border-radius: 999px; padding-inline: 16px; letter-spacing: .14em; }
+.stay .link-btn { padding: 8px; }
+.drawer .svc .p small { font-size: 12.5px; font-weight: 500; }
+@media (min-width: 960px) { body.solo .promo:not([hidden]) ~ .solo-hero .solo-home { top: 54px; } }

@@ -72,6 +72,7 @@ const visit = (() => {
       if (v.motivo !== motivo) { v.motivo = motivo; send(); }
       if (!v.avisos.includes(motivo)) { v.avisos.push(motivo); try { localStorage.setItem('cs-visita', JSON.stringify(v)); } catch {} pxc('NoPudoReservar', { motivo }); }
     },
+    booked: () => v.paso >= STEP.reserva,
     solved(...list) { if (v.motivo && (!list.length || list.includes(v.motivo))) { v.motivo = ''; send(); } },
     whatsapp() { if (!v.whatsapp) { v.whatsapp = true; v.paso = v.paso || 1; send(); } },
   };
@@ -100,6 +101,8 @@ const wa = (num, text = '') => `https://wa.me/549${String(num || '').replace(/\D
 const dayLabel = (key) => { const [y, m, d] = key.split('-').map(Number); const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return { wd, d, m, w: DAYS_SHORT[wd], long: `${DAYS[wd]} ${d} de ${MONTHS_L[m - 1]}` }; };
 /** Seña fija del servicio (la calcula el servidor; nunca más que el precio). */
 const deposit = (s) => Math.min(Number(s.price) || 0, Number(s.deposit) || 0);
+/** % de descuento por pagar con transferencia (0 = no hay). El precio con descuento de cada servicio viene en `price_transfer`. */
+const transferPct = () => Number(SITE?.booking?.pay?.transferDiscount) || 0;
 const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const durTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
 function md(text) {
@@ -171,6 +174,8 @@ function renderReviews() {
 }
 function renderSections() {
   const S = SITE.site;
+  $('#promo').hidden = !transferPct() || !!THANKS;
+  $('#promo [data-pct]').textContent = transferPct();
   $('#announce').textContent = S.announcement || 'Head spa · Manicuría · Cafetería';
   $('#year').textContent = new Date().getFullYear();
   $('#ritIntro').textContent = cat('rituales').intro || '';
@@ -181,19 +186,20 @@ function renderSections() {
   $('#ritualList').innerHTML = rit.map((s) => `<article class="ritual">
     <div class="ph">${s.image ? `<img src="${MEDIA(s.image)}" alt="${esc(s.name)}" loading="lazy">` : ''}${s.tag ? `<span class="tag">${esc(s.tag)}</span>` : ''}</div>
     <div class="body"><h3>${esc(s.name)}</h3>
-      <div class="meta"><span class="price">${s.price ? fmt(s.price) : 'Consultar'}</span><span class="dur">${s.duration ? durTxt(s.duration) : ''}</span></div>
+      <div class="meta">${s.price_transfer ? `<span class="price">${fmt(s.price)}<small>Tarjeta</small></span><span class="price tr">${fmt(s.price_transfer)}<small>Transferencia</small></span>` : `<span class="price">${s.price ? fmt(s.price) : 'Consultar'}</span>`}<span class="dur">${s.duration ? durTxt(s.duration) : ''}</span></div>
       ${s.short ? `<p>${esc(s.short)}</p>` : ''}
       ${s.includes?.length ? `<ul>${s.includes.map((x) => `<li>${esc(splitInc(x)[0])}</li>`).join('')}</ul>` : ''}
       ${worksStrip(s)}
       <div class="actions">${actionsFor(s)}</div></div></article>`).join('');
   const mani = SITE.services.filter((s) => s.category === 'manicuria');
-  // Dos columnas cuando hay precio con transferencia: efectivo y transferencia.
+  // Dos columnas cuando hay descuento por transferencia: tarjeta y transferencia.
   const twoPrices = mani.some((s) => s.price_transfer);
   $('#maniMenu').classList.toggle('two', twoPrices);
-  $('#maniMenu').innerHTML = (twoPrices ? '<li class="hd" aria-hidden="true"><span></span><span class="pr">Efectivo</span><span class="pr">Transferencia</span></li>' : '')
+  $('#maniMenu').innerHTML = (twoPrices ? '<li class="hd" aria-hidden="true"><span></span><span class="pr">Tarjeta</span><span class="pr">Transferencia</span></li>' : '')
     + mani.map((s) => `<li><span class="nm">${esc(s.name)}${s.tag ? `<small>${esc(s.tag)}</small>` : ''}${worksStrip(s, { label: false })}</span>${twoPrices && s.price_transfer
-      ? `<span class="pr" aria-label="Efectivo ${s.price ? fmt(s.price) : 'Consultar'}">${s.price ? fmt(s.price) : 'Consultar'}</span><span class="pr" aria-label="Transferencia ${fmt(s.price_transfer)}">${fmt(s.price_transfer)}</span>`
+      ? `<span class="pr" aria-label="Tarjeta ${s.price ? fmt(s.price) : 'Consultar'}">${s.price ? fmt(s.price) : 'Consultar'}</span><span class="pr tr" aria-label="Transferencia ${fmt(s.price_transfer)}">${fmt(s.price_transfer)}</span>`
       : `<span class="pr${twoPrices ? ' span' : ''}">${s.price ? fmt(s.price) : 'Consultar'}</span>`}</li>`).join('');
+  $('#maniCash').textContent = twoPrices ? ' En efectivo, el mismo precio que con tarjeta.' : '';
   const ther = SITE.services.filter((s) => s.category === 'terapias' || !['rituales', 'manicuria', 'espacio'].includes(s.category));
   $('#terapias').hidden = !ther.length; // sin servicios, la sección no se muestra
   // Alquiler del espacio: sección propia con foto grande.
@@ -213,7 +219,7 @@ function renderSections() {
   }
   $('#therList').innerHTML = ther.map((s) => `<article class="ther">
     ${s.image ? `<div class="ph"><img src="${MEDIA(s.image)}" alt="${esc(s.name)}" loading="lazy"></div>` : ''}
-    <div class="body">${s.tag ? `<div class="tg">${esc(s.tag)}</div>` : ''}<h3>${esc(s.name)}</h3>${s.short ? `<p>${esc(s.short)}</p>` : ''}${s.price ? `<p>${fmt(s.price)}${s.duration ? ` · ${durTxt(s.duration)}` : ''}</p>` : ''}
+    <div class="body">${s.tag ? `<div class="tg">${esc(s.tag)}</div>` : ''}<h3>${esc(s.name)}</h3>${s.short ? `<p>${esc(s.short)}</p>` : ''}${s.price ? `<p>${fmt(s.price)}${s.price_transfer ? ` con tarjeta · ${fmt(s.price_transfer)} con transferencia` : ''}${s.duration ? ` · ${durTxt(s.duration)}` : ''}</p>` : ''}
     <div class="actions">${s.mode === 'online' ? `<button class="btn solid sm" data-book-svc="${s.id}">Reservar</button>` : actionsFor(s)}</div></div></article>`).join('');
   $('#events').innerHTML = SITE.events.map((e) => { const d = dayLabel(e.date); return `<div class="event"><div class="d">${d.d}<small>${MONTHS[d.m - 1]}</small></div><div><h4>${esc(e.title)}</h4><p>${esc(d.long)}${e.from ? ` · ${esc(e.from)}${e.to ? ` a ${esc(e.to)}` : ''} h` : ''}${e.price ? ` · ${fmt(e.price)}` : ''}</p>${e.description ? `<p>${esc(e.description)}</p>` : ''}<p><a href="${wa(S.whatsapp, `Hola! Quiero reservar un lugar para "${e.title}" (${d.long}).`)}" target="_blank" rel="noopener">Reservar mi lugar por WhatsApp →</a></p></div></div>`; }).join('');
   $('#eventsWa').href = wa(S.whatsapp, 'Hola! Quiero consultar por un evento en Casa Samadhi.');
@@ -305,7 +311,7 @@ function plaque(s) {
   const c = cat(s.category), inc = (s.includes || []).filter(Boolean);
   const lead = s.short || (!inc.length ? c.intro : '');
   const price = s.price_transfer
-    ? `<span class="pps"><span class="pp"><small>Efectivo</small>${fmt(s.price)}</span><span class="pp"><small>Transferencia</small>${fmt(s.price_transfer)}</span></span>`
+    ? `<span class="pps"><span class="pp"><small>Tarjeta</small>${fmt(s.price)}</span><span class="pp tr"><small>Transferencia</small>${fmt(s.price_transfer)}</span></span>`
     : `<span class="pp big">${s.price ? fmt(s.price) : 'Consultar'}</span>`;
   return `<article class="plaque">
     ${s.image ? `<div class="pl-ph"><img src="${MEDIA(s.image)}" alt="" loading="lazy"></div>` : ''}
@@ -382,8 +388,11 @@ function setHash(h) { try { history.replaceState(null, '', h || location.pathnam
 const head = (title, back) => `<div class="dhead">${back ? `<button class="back" data-back="${back}">← Volver</button>` : ''}<h3 tabindex="-1">${esc(title)}</h3><button class="close" data-close aria-label="${SOLO ? 'Volver a la reserva' : 'Cerrar'}">${ICON_X}</button></div>`;
 
 // ── Reserva ──────────────────────────────────────────────
+/** Llegó desde el aviso o la barra del descuento: la reserva arranca con "Transferencia" elegida. */
+function wantsTransfer() { try { return sessionStorage.getItem('cs-transferencia') === '1'; } catch { return false; } }
+function chooseTransfer() { try { sessionStorage.setItem('cs-transferencia', '1'); } catch {} bk.payMethod = 'transfer'; }
 // Se puede reservar más de un servicio: `bk.items` son los ya elegidos y bk.service/date/time/pro el que se está eligiendo.
-const bk = { step: 1, info: null, items: [], service: null, pro: null, days: [], date: '', time: '', loading: false, form: {}, errors: {}, gift: null, giftErr: '', sending: false, error: '', payMethod: 'mp' };
+const bk = { step: 1, info: null, items: [], service: null, pro: null, days: [], date: '', time: '', loading: false, form: {}, errors: {}, gift: null, giftErr: '', sending: false, error: '', payMethod: wantsTransfer() ? 'transfer' : 'mp' };
 const MAX_ITEMS = 4;
 const svcName = (s) => `${s.name}${s.tag && s.category === 'manicuria' ? ` · ${s.tag}` : ''}`;
 const toMinC = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -432,14 +441,19 @@ async function loadDays(more = false) {
   bk.loading = false; renderBooking();
 }
 const addDay = (k, n) => new Date(Date.parse(k + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
-/** Totales como los calcula el servidor: seña por servicio, menos la gift card servicio por servicio. */
-function totals() {
-  let left = bk.gift ? bk.gift.balance : 0, due = 0, giftAmt = 0, price = 0, dep = 0;
-  for (const it of bk.items) {
-    const p = it.service.price, d = deposit(it.service), g = Math.min(left, p);
-    left -= g; giftAmt += g; price += p; dep += d; due += Math.max(0, d - g);
-  }
-  return { price, dep, giftAmt, due, rest: Math.max(0, price - giftAmt - due) };
+/** Totales como los calcula el servidor: seña por servicio, menos la gift card servicio por servicio y el descuento por transferencia. */
+function totals(method = bk.payMethod) {
+  const calc = (pct) => {
+    let left = bk.gift ? bk.gift.balance : 0, due = 0, giftAmt = 0, price = 0, off = 0;
+    for (const it of bk.items) {
+      const p = it.service.price, g = Math.min(left, p), o = Math.round((p - g) * pct / 100), d = Math.min(deposit(it.service), p - o);
+      left -= g; giftAmt += g; price += p; off += o; due += Math.max(0, d - g);
+    }
+    return { price, off, total: price - off, giftAmt, due, rest: Math.max(0, price - off - giftAmt - due) };
+  };
+  const full = calc(0);
+  // Sin seña para pagar ahora (la cubre la gift card) no hay transferencia, así que tampoco descuento.
+  return method === 'transfer' && full.due ? calc(transferPct()) : full;
 }
 const payOpts = () => SITE.booking.pay || { mp: true, transfer: false };
 function renderBooking(open = false) {
@@ -467,7 +481,7 @@ function renderBooking(open = false) {
     const day = bk.days.find((d) => d.date === bk.date);
     const slots = freeSlots(day);
     const pros = s.pros || [];
-    body = `<div class="sel-sum"><span class="n">${esc(svcName(s))}</span><span class="w">${durTxt(s.duration)} · ${fmt(s.price)}</span><button class="link-btn" data-step="1" style="justify-self:start;margin-top:4px">Cambiar servicio</button></div>
+    body = `<div class="sel-sum"><span class="n">${esc(svcName(s))}</span><span class="w">${durTxt(s.duration)} · ${fmt(s.price)}${s.price_transfer ? ` · ${fmt(s.price_transfer)} con transferencia` : ''}</span><button class="link-btn" data-step="1" style="justify-self:start;margin-top:4px">Cambiar servicio</button></div>
       ${pros.length > 1 ? `<div class="step-t">Elegí con quién atenderte</div><div class="pro-pick">${[{ id: 0, name: 'Sin preferencia', any: true }, ...pros].map((p) => `<button class="pro-card" data-pro="${p.id}" aria-pressed="${(bk.pro || 0) === p.id}">${proFace(p)}<span class="pn">${esc(p.name)}</span>${p.any ? '<span class="ps">La primera libre</span>' : p.specialty ? `<span class="ps">${esc(p.specialty)}</span>` : ''}</button>`).join('')}</div>`
         : pros.length === 1 ? `<div class="step-t">Te atiende</div><div class="pro-one">${proFace(pros[0])}<div><span class="pn">${esc(pros[0].name)}</span>${pros[0].specialty ? `<span class="ps">${esc(pros[0].specialty)}</span>` : ''}</div></div>` : ''}
       ${adding ? `<div class="step-t">Día</div><p class="note">${esc(cap(dayLabel(lockDate()).long))}: los servicios de una misma reserva son el mismo día.</p>`
@@ -477,10 +491,11 @@ function renderBooking(open = false) {
       ${bk.loading && adding ? '<div class="spinner"></div>' : bk.date ? `<div class="step-t">Horarios del ${esc(dayLabel(bk.date).long)}</div>${slots.length ? `<div class="times">${slots.map((t) => `<button class="time" data-time="${t}" aria-pressed="${t === bk.time}">${t}</button>`).join('')}</div>` : `<p class="empty-slots">${adding ? 'No quedan horarios para este servicio ese día. Probá con otro servicio.' : 'No quedan horarios este día.'}</p>`}` : (bk.days.length ? '<p class="empty-slots">No hay turnos libres en estos días. Probá con más días o escribinos.</p>' : '')}`;
     foot = `<button class="btn solid wide" data-take ${bk.time ? '' : 'disabled'}>${adding ? 'Sumar a la reserva' : 'Continuar'}</button>`;
   } else if (bk.step === 3) {
-    const f = bk.form, e = bk.errors, t = totals(), P = payOpts();
+    const f = bk.form, e = bk.errors, P = payOpts(), pct = transferPct();
     back = '';
     const both = P.mp && P.transfer;
     if (!both) bk.payMethod = P.transfer && !P.mp ? 'transfer' : 'mp';
+    const t = totals();
     const field = (k, label, type = 'text', extra = '') => `<div class="fl"><label for="b_${k}">${label}</label><input id="b_${k}" name="${k}" type="${type}" value="${esc(f[k] || '')}" ${e[k] ? 'aria-invalid="true"' : ''} ${extra}>${e[k] ? `<span class="err">${esc(e[k])}</span>` : ''}</div>`;
     const sorted = bk.items.map((it, i) => ({ it, i })).sort((a, b) => a.it.time.localeCompare(b.it.time));
     body = `<div class="step-t">Tu reserva · ${esc(dayLabel(lockDate()).long)}</div>
@@ -495,8 +510,8 @@ function renderBooking(open = false) {
         <div class="gift-apply"><div class="fl"><label for="b_gift">¿Tenés una gift card?</label><input id="b_gift" name="gift_code" value="${esc(f.gift_code || bk.gift?.code || '')}" placeholder="CS-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase" ${bk.giftErr ? 'aria-invalid="true"' : ''}>${bk.giftErr ? `<span class="err">${esc(bk.giftErr)}</span>` : ''}</div><button class="btn sm" type="button" data-gift-check>${bk.gift ? 'Quitar' : 'Aplicar'}</button></div>
         ${bk.gift ? `<p class="gift-ok">Gift card aplicada: se descuentan ${fmt(t.giftAmt)} (saldo ${fmt(bk.gift.balance)}).</p>` : ''}
         ${t.due && both ? `<fieldset class="paym"><legend class="step-t">¿Cómo pagás la seña?</legend>
-          <label class="opt"><input type="radio" name="pay_method" value="mp" ${bk.payMethod === 'mp' ? 'checked' : ''}><span><b>Mercado Pago</b><small>Tarjeta, débito o dinero en cuenta. El turno se confirma al instante.</small></span></label>
-          <label class="opt"><input type="radio" name="pay_method" value="transfer" ${bk.payMethod === 'transfer' ? 'checked' : ''}><span><b>Transferencia</b><small>Te mostramos el alias y te guardamos el turno ${P.transferHoldHours || 12} h. Lo confirmamos cuando llega.</small></span></label>
+          <label class="opt"><input type="radio" name="pay_method" value="mp" ${bk.payMethod === 'mp' ? 'checked' : ''}><span><b>Mercado Pago${pct ? ` · ${fmt(totals('mp').total)}` : ''}</b><small>Tarjeta, débito o dinero en cuenta. El turno se confirma al instante.</small></span></label>
+          <label class="opt"><input type="radio" name="pay_method" value="transfer" ${bk.payMethod === 'transfer' ? 'checked' : ''}><span><b>Transferencia${pct ? ` · ${fmt(totals('transfer').total)} <em class="off">${pct}% off</em>` : ''}</b><small>Te mostramos el alias y te guardamos el turno ${P.transferHoldHours || 12} h. Lo confirmamos cuando llega.</small></span></label>
         </fieldset>` : ''}
         <label class="check"><input type="checkbox" name="accept" ${f.accept ? 'checked' : ''}><span>Acepto los <button type="button" class="link-btn" data-legal style="font-size:inherit;letter-spacing:0;text-transform:none">términos y la política de cancelación</button>: puedo cancelar o reprogramar hasta ${SITE.booking.cancelHours} horas antes.</span></label>
         ${e.accept ? `<span class="form-err">${esc(e.accept)}</span>` : ''}
@@ -504,6 +519,7 @@ function renderBooking(open = false) {
       </form>`;
     const tr = bk.payMethod === 'transfer';
     foot = `<div class="sum"><span>${bk.items.length > 1 ? `${bk.items.length} servicios` : 'Precio del servicio'}</span><span class="money">${fmt(t.price)}</span></div>
+      ${t.off ? `<div class="sum off"><span>${pct}% off por transferencia</span><span class="money">− ${fmt(t.off)}</span></div>` : ''}
       ${t.giftAmt ? `<div class="sum"><span>Gift card</span><span class="money">− ${fmt(t.giftAmt)}</span></div>` : ''}
       <div class="sum"><span>${t.due ? 'Seña a pagar ahora' : 'A pagar ahora'}</span><b class="money">${fmt(t.due)}</b></div>
       <p class="note">${t.due ? `El resto (${fmt(t.rest)}) lo pagás en la casa. ${tr ? `Te guardamos el turno ${P.transferHoldHours || 12} horas mientras llega la transferencia.` : `Guardamos el horario ${SITE.booking.holdMinutes} minutos mientras pagás.`}` : t.giftAmt >= t.price ? 'Tu gift card cubre todo.' : `El resto (${fmt(t.price - t.giftAmt)}) lo pagás en la casa.`}</p>
@@ -547,7 +563,7 @@ async function submitBooking() {
     const items = bk.items.map((it) => ({ service_id: it.service.id, date: it.date, time: it.time, pro_id: it.pro || null }));
     const r = await api('/api/bookings', { items, ...f, gift_code: bk.gift?.code || '', pay_method: bk.payMethod, origen: origen(), visita: visit.id });
     visit.step('reserva'); visit.solved();
-    px('InitiateCheckout', { content_name: bk.items.map((it) => it.service.name).join(' + '), num_items: bk.items.length, value: bk.items.reduce((a, it) => a + (it.service.price || 0), 0), currency: 'ARS' });
+    px('InitiateCheckout', { content_name: bk.items.map((it) => it.service.name).join(' + '), num_items: bk.items.length, value: totals().total, currency: 'ARS' });
     bk.items = [];
     if (r.pay_url) { bk.sending = false; setTimeout(() => goPay(r.pay_url), 300); return; } // la misma pausa que goThanks: que los eventos terminen de salir
     goThanks('turno', r.booking.token);
@@ -575,7 +591,7 @@ function transferBlock(b) {
       ${T.notified && T.has_proof ? '<span class="pill ok">Recibimos tu comprobante: lo estamos verificando</span>' : `<label class="btn solid proof-btn"><input type="file" accept="image/*,application/pdf" data-tproof="${esc(b.token)}" hidden>${T.notified ? 'Subir el comprobante' : 'Ya transferí: subir comprobante'}</label>`}
       ${T.notified ? '' : `<button class="btn" data-tsent="${esc(b.token)}">Ya transferí (sin comprobante)</button>`}
       <a class="btn" href="${wa(b.whatsapp || SITE.site.whatsapp, msg)}" target="_blank" rel="noopener">Mandar por WhatsApp</a>
-      ${T.can_mp ? `<button class="btn" data-paymp="${esc(b.token)}">Prefiero pagar con Mercado Pago</button>` : ''}
+      ${T.can_mp ? `<button class="btn" data-paymp="${esc(b.token)}">Prefiero pagar con Mercado Pago${b.transfer_discount ? ' (sin el descuento)' : ''}</button>` : ''}
     </div></div>`;
 }
 async function showBooking(token, pre) {
@@ -593,7 +609,7 @@ async function showBooking(token, pre) {
       ${b.transfer ? transferBlock(b) : ''}
       <dl class="kv">${many ? b.items.map((it) => `<div><dt>${it.start.slice(11)} h</dt><dd>${esc(it.service_name)}${it.pro_name ? ` · con ${esc(it.pro_name)}` : ''}${it.status !== b.status ? ` · ${esc(it.status_label)}` : ''}</dd></div>`).join('') : `<div><dt>Servicio</dt><dd>${esc(b.service_name)}</dd></div>`}
         <div><dt>Día y hora</dt><dd>${esc(cap(b.when))}</dd></div>${!many && b.pro_name ? `<div><dt>Te atiende</dt><dd>${esc(b.pro_name)}</dd></div>` : ''}<div><dt>Duración</dt><dd>${durTxt(b.duration)}${many ? ' en total' : ''}</dd></div>
-        ${b.price ? `<div><dt>Precio</dt><dd>${fmt(b.price)}</dd></div>` : ''}${b.gift_applied ? `<div><dt>Gift card</dt><dd>− ${fmt(b.gift_applied)}</dd></div>` : ''}${b.deposit_paid ? `<div><dt>Seña pagada</dt><dd>${fmt(b.deposit_paid)}${b.pay_method_label ? ` · ${esc(b.pay_method_label)}` : ''}</dd></div>` : ''}
+        ${b.price ? `<div><dt>Precio</dt><dd>${fmt(b.price)}${b.transfer_discount ? `<br><small>con descuento por transferencia (− ${fmt(b.transfer_discount)})</small>` : ''}</dd></div>` : ''}${b.gift_applied ? `<div><dt>Gift card</dt><dd>− ${fmt(b.gift_applied)}</dd></div>` : ''}${b.deposit_paid ? `<div><dt>Seña pagada</dt><dd>${fmt(b.deposit_paid)}${b.pay_method_label ? ` · ${esc(b.pay_method_label)}` : ''}</dd></div>` : ''}
         ${b.status === 'confirmed' && b.price ? `<div><dt>Resta en la casa</dt><dd><b>${fmt(rest)}</b></dd></div>` : ''}<div><dt>Código</dt><dd>${esc(b.code)}</dd></div></dl>
       ${b.status === 'confirmed' ? `<p class="note">Te mandamos la confirmación a ${esc(b.email)}. Llegá 10 minutos antes: ${esc(SITE.site.address)}.</p>` : ''}
       ${b.calendar ? `<div class="cal-add"><span class="step-t" style="margin:0">Agregalo a tu calendario</span><div class="cal-btns"><a class="btn sm" href="${esc(b.calendar.google)}" target="_blank" rel="noopener">Google Calendar</a><button class="btn sm" data-ics="${esc(b.token)}">Apple / Outlook</button></div></div>` : ''}
@@ -931,6 +947,56 @@ async function accountSubmit(form) {
   if (ACC) bk.form = { ...bk.form, name: ACC.customer.name, email: ACC.customer.email, phone: ACC.customer.phone };
 }
 
+// ── "Psst… no te vayas" ──────────────────────────────────
+// Aviso con el descuento por transferencia, una vez por día, a quien se está por ir sin reservar:
+// en la computadora, cuando el mouse sale por arriba; en el celular (no hay forma de saber que cierra), después de
+// 40 segundos sin tocar nada; en los dos, al volver después de haberse ido a otra pestaña o app.
+const stay = { since: Date.now(), left: 0, timer: 0, focus: null };
+const stayBox = () => $('#stayBox');
+function canStay() {
+  if (!SITE || !transferPct() || THANKS || !stayBox().hidden || !$('#workBox').hidden || $('#mnav').classList.contains('on')) return false;
+  if (Date.now() - stay.since < 6000 || visit.booked() || bk.sending) return false;
+  // En su turno, su cuenta, una gift card o los términos no se interrumpe; tampoco mientras escribe.
+  if (location.hash && !/^#(reservar|turnos)?$/.test(location.hash) && $('#drawer').classList.contains('on')) return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !['radio', 'checkbox'].includes(document.activeElement.type)) return false;
+  try { if (Date.now() - Number(localStorage.getItem('cs-psst') || 0) < 864e5) return false; } catch {}
+  return true;
+}
+function openStay() {
+  if (!canStay()) return;
+  try { localStorage.setItem('cs-psst', String(Date.now())); } catch {}
+  const pct = transferPct();
+  stay.focus = document.activeElement;
+  stayBox().innerHTML = `<div class="stay" role="dialog" aria-modal="true" aria-labelledby="stayT">
+    <button class="close" data-stay="no" aria-label="Cerrar">${ICON_X}</button>
+    <div class="stay-k">Psst…</div><h3 id="stayT">¡No te vayas!</h3>
+    <p>Si reservás ahora, te damos un</p><div class="stay-n">${pct}% off</div><p>agendando por transferencia. Se descuenta del precio de tu servicio.</p>
+    <button class="btn solid wide" data-stay="yes">${bk.items.length || bk.service ? 'Seguir con mi reserva' : 'Reservar'} con ${pct}% off</button>
+    <button class="link-btn" data-stay="no">No, gracias</button></div>`;
+  stayBox().hidden = false; document.body.classList.add('lb-on');
+  setTimeout(() => $('#stayBox .btn')?.focus({ preventScroll: true }), 50);
+}
+function closeStay(yes) {
+  stayBox().hidden = true; stayBox().innerHTML = ''; document.body.classList.remove('lb-on');
+  if (!yes) return stay.focus?.focus?.({ preventScroll: true });
+  useTransfer();
+}
+/** Sigue la reserva (o la empieza) pagando por transferencia. */
+function useTransfer() {
+  readBkForm(); chooseTransfer();
+  if (!SOLO) return openBooking();
+  if (location.hash && !/^#(reservar|turnos)?$/.test(location.hash)) return closeAll();
+  renderBooking();
+}
+function bindStay() {
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && e.clientY <= 0) openStay(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stay.left = Date.now(); else if (stay.left && Date.now() - stay.left > 5000) openStay(); });
+  if (!matchMedia('(hover: none)').matches) return;
+  const idle = () => { clearTimeout(stay.timer); stay.timer = setTimeout(openStay, 40000); };
+  for (const ev of ['touchstart', 'scroll', 'input']) window.addEventListener(ev, idle, { passive: true });
+  idle();
+}
+
 // ── Eventos ──────────────────────────────────────────────
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
@@ -963,6 +1029,8 @@ function bind() {
         return;
       }
     }
+    const st = t.closest('[data-stay]'); if (st || t.id === 'stayBox') return closeStay(st?.dataset.stay === 'yes');
+    if (t.closest('[data-promo]')) { if (!SITE) return; e.preventDefault(); return useTransfer(); }
     const act = t.closest('[data-act]')?.dataset.act;
     if (act) { const [k, v] = act.split(':'); if (k === 'book') openBooking({ serviceId: svcBySlug(v)?.id }); if (k === 'cat') openBooking({ category: v }); return; }
     const wk = t.closest('[data-work]'); if (wk) { const [sid, i] = wk.dataset.work.split(':'); return openWork(sid, Number(i)); }
@@ -1074,6 +1142,7 @@ function bind() {
   $('#logoBtn').addEventListener('click', (e) => { e.preventDefault(); closeAll(); window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' }); });
   $('#scrim').addEventListener('click', closeAll);
   document.addEventListener('keydown', (e) => {
+    if (!stayBox().hidden) { if (e.key === 'Escape') closeStay(); return; }
     if (!$('#workBox').hidden) { if (e.key === 'Escape') closeWork(); if (['ArrowLeft', 'ArrowRight'].includes(e.key) && e.target.type !== 'range') $(`#workBox [data-wnav="${e.key === 'ArrowLeft' ? -1 : 1}"]`)?.click(); return; }
     if (e.key === 'Escape') closeAll();
   });
@@ -1088,6 +1157,7 @@ function bind() {
   document.addEventListener('pointercancel', () => (drag = null));
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('hashchange', route);
+  bindStay();
 }
 
 // Vuelta de Mercado Pago: ?pago=booking.TOKEN (&payment_id=… o &simulado=1)

@@ -7,7 +7,7 @@
 //   env.sendEmail({ template, to, subject, html }) → Promise
 //   env.hashPassword(pw) / env.checkPassword(pw, hash)
 //   env.visits.save(visita) / env.visits.list(desde) → pasos de cada visita por la reserva (van aparte del estado)
-import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, TERMS, PROS, WEBMASTER } from './defaults.js';
+import { CATEGORIES, RESOURCES, SERVICES, SITE, HOURS, BOOKING, DEPOSIT_DEFAULT, PAYMENTS, GIFTCARDS, FAQ, FAQ_TRANSFER, TERMS, TERMS_TRANSFER, PROS, WEBMASTER } from './defaults.js';
 import { renderEmail, TEMPLATES, GROUPS, VARS, sampleContext, longDate } from './emails.js';
 
 export const STATE_VERSION = 1;
@@ -188,6 +188,13 @@ const MIGRATIONS = {
     if (st.settings.booking) delete st.settings.booking.depositPercent;
     for (const f of st.settings.content?.faq || []) if (f.a) f.a = f.a.replace('La seña es un porcentaje del servicio y se descuenta del total.', 'La seña es un monto fijo que depende del servicio (lo ves al reservar) y se descuenta del total.');
   },
+  'descuento-transferencia-2026-12': (st) => {
+    // Pagando por transferencia hay un descuento (settings.pay.transferDiscount): se suma a las preguntas y a los términos.
+    if (st.settings.pay && st.settings.pay.transferDiscount === undefined) st.settings.pay.transferDiscount = PAYMENTS.transferDiscount;
+    const C = st.settings.content;
+    for (const f of C?.faq || []) if (f.a && !f.a.includes(FAQ_TRANSFER)) f.a = f.a.replace('lo confirmamos apenas la recibimos.', `lo confirmamos apenas la recibimos. ${FAQ_TRANSFER}`);
+    if (C?.terms && !C.terms.includes(TERMS_TRANSFER)) C.terms = C.terms.replace('El resto se abona en la casa el día del turno.', `El resto se abona en la casa el día del turno.\n${TERMS_TRANSFER}`);
+  },
 };
 /** El usuario web master (sin contraseña hasta que la defina). */
 function addWebmaster(st, at) {
@@ -267,6 +274,8 @@ const fmtMoney = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR'
 const randomCode = (n, abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => { let s = ''; const a = new Uint32Array(n); crypto.getRandomValues(a); for (const x of a) s += abc[x % abc.length]; return s; };
 const token = () => randomCode(28, 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789');
 const slugify = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'servicio';
+/** Porcentaje de descuento por pagar con transferencia (Configuración → Medios de pago; 0 = sin descuento). */
+const transferPct = (st) => (transferAvailable(st) ? Math.min(90, Math.max(0, Number(st.settings.pay.transferDiscount ?? PAYMENTS.transferDiscount) || 0)) : 0);
 /** Seña de un servicio: su monto fijo (o el de por defecto), nunca más que el precio. */
 export const depositOf = (s) => { const price = Number(s.price) || 0, d = s.deposit ?? DEPOSIT_DEFAULT; return price ? Math.min(price, Math.max(0, Math.round(Number(d) || 0))) : 0; };
 const errs = (e) => { const keys = Object.keys(e).filter((k) => e[k]); if (keys.length) fail(422, e[keys[0]], { errors: e }); };
@@ -450,7 +459,9 @@ export function availability(st, env, serviceId, from, days = 14, pro = null, ig
 // ── Vistas públicas ──────────────────────────────────────
 const MAX_WORKS_PUBLIC = 8; // la web muestra hasta 8 (el celular, hasta 4)
 export const MAX_WORKS = 24;
-const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: s.price_transfer ?? null, deposit: depositOf(s), mode: s.mode, image: s.image,
+/** Precio pagando por transferencia, o null si no hay descuento. */
+const transferPrice = (st, s) => (transferPct(st) && s.mode === 'online' && s.price ? s.price - Math.round(s.price * transferPct(st) / 100) : null);
+const publicService = (st, s) => ({ id: s.id, slug: s.slug, category: s.category, name: s.name, tag: s.tag, short: s.short, includes: s.includes, duration: s.duration, price: s.price, price_transfer: transferPrice(st, s), deposit: depositOf(s), mode: s.mode, image: s.image,
   works: (s.works || []).slice(0, MAX_WORKS_PUBLIC).map((w) => ({ id: w.id, after: w.after, before: w.before || '' })), featured: !!s.featured,
   pros: prosFor(st, s).map((p) => ({ id: p.id, name: p.name, photo: p.photo || '', specialty: p.specialty || '' })) });
 // ── Cuenta que cobra la seña ─────────────────────────────
@@ -485,6 +496,8 @@ const anyProMp = (st) => prosAll(st).some((p) => p.active !== false && p.mp_toke
 const giftPayee = (st) => { const id = st.settings.giftcards.payee_id; return id ? st.staff.find((u) => u.id === id && u.role === 'pro' && u.mp_token) || null : null; };
 const giftOnline = (st, env) => !!env.mock || !!giftPayee(st);
 const transferOn = (P) => !!(P.transferEnabled && (P.alias || P.cbu));
+/** ¿Alguien puede recibir transferencias? (la casa o alguna asesora con su cuenta) */
+const transferAvailable = (st) => transferOn(st.settings.pay) || (!!st.settings.pay.transferEnabled && prosAll(st).some((p) => p.active !== false && hasBank(p.bank)));
 const mpOn = (P) => P.mpEnabled !== false;
 export function publicSite(st, env) {
   const S = st.settings;
@@ -495,7 +508,7 @@ export function publicSite(st, env) {
     services: st.services.filter((s) => s.visible).sort((a, b) => a.position - b.position).map((s) => publicService(st, s)),
     hours: S.hours,
     booking: { cancelHours: S.booking.cancelHours, maxDaysAhead: S.booking.maxDaysAhead, holdMinutes: S.booking.holdMinutes,
-      pay: { mp: mpOn(S.pay) && (!!env.mock || anyProMp(st)), transfer: transferOn(S.pay) || (!!S.pay.transferEnabled && prosAll(st).some((p) => p.active !== false && hasBank(p.bank))), transferHoldHours: S.pay.transferHoldHours } },
+      pay: { mp: mpOn(S.pay) && (!!env.mock || anyProMp(st)), transfer: transferAvailable(st), transferHoldHours: S.pay.transferHoldHours, transferDiscount: transferPct(st) } },
     // Sin una asesora con Mercado Pago que las cobre, las gift cards no se venden online (se siguen usando al reservar).
     giftcards: { ...S.giftcards, enabled: !!S.giftcards.enabled && giftOnline(st, env) },
     events: st.events.filter((e) => e.active && e.date >= today).sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from)),
@@ -519,7 +532,7 @@ function groupView(st, b) {
   return {
     ...act, id: list[0].id, code: list[0].code, token: list[0].token, start: list[0].start, service_id: list[0].service_id,
     service_name: list.map((x) => x.service_name).join(' + '),
-    duration: sum(list, 'duration'), price: sum(list, 'price'), deposit: sum(list, 'deposit'), deposit_due: sum(list, 'deposit_due'), deposit_paid: sum(list, 'deposit_paid'), gift_applied: sum(list, 'gift_applied'),
+    duration: sum(list, 'duration'), price: sum(list, 'price'), transfer_discount: sum(list, 'transfer_discount'), deposit: sum(list, 'deposit'), deposit_due: sum(list, 'deposit_due'), deposit_paid: sum(list, 'deposit_paid'), gift_applied: sum(list, 'gift_applied'),
     pro_name: [...new Set(list.map((x) => x.pro_name).filter(Boolean))].join(' y '),
     items: list.map((x) => ({ id: x.id, code: x.code, service_name: x.service_name, ...svcMeta(st, x.service_id), start: x.start, duration: x.duration, price: x.price, pro_name: x.pro_name || '', status: x.status, status_label: BOOKING_STATUS[x.status] })),
   };
@@ -535,7 +548,7 @@ function publicBooking(st, env, b) {
   const g = groupView(st, b);
   return {
     code: g.code, token: g.token, status: g.status, status_label: BOOKING_STATUS[g.status], service_name: g.service_name, start: g.start, when: longDate(g.start), duration: g.duration,
-    price: g.price, deposit: g.deposit, deposit_due: g.deposit_due, deposit_paid: g.deposit_paid, gift_applied: g.gift_applied, name: g.name, email: g.email, pro_name: g.pro_name,
+    price: g.price, transfer_discount: g.transfer_discount, deposit: g.deposit, deposit_due: g.deposit_due, deposit_paid: g.deposit_paid, gift_applied: g.gift_applied, name: g.name, email: g.email, pro_name: g.pro_name,
     items: g.items.map(({ id, ...it }) => ({ ...it, when: longDate(it.start) })),
     whatsapp: serviceWhatsapp(st, st.services.find((s) => s.id === g.service_id)),
     pay_method: g.pay_method || '', pay_method_label: PAY_METHODS[g.pay_method] || '',
@@ -626,6 +639,17 @@ function refundGift(st, b) {
 }
 const svcLabel = (s) => s.name + (s.tag && s.category === 'manicuria' ? ` · ${s.tag}` : '');
 
+/** Descuento por transferencia: baja el precio del turno (sobre lo que no cubre la gift card). La seña no cambia, salvo que supere el precio nuevo. */
+function applyTransferDiscount(st, b) {
+  const off = Math.round((b.price - b.gift_applied) * transferPct(st) / 100);
+  if (!off) return;
+  b.without_transfer = { price: b.price, deposit: b.deposit, deposit_due: b.deposit_due }; // por si después paga con Mercado Pago
+  b.transfer_discount = off;
+  b.price -= off;
+  b.deposit = Math.min(b.deposit, b.price);
+  b.deposit_due = Math.max(0, b.deposit - b.gift_applied);
+}
+
 /**
  * Reserva desde la web. Acepta uno o varios servicios (`items`, hasta 4) que se pagan con una sola seña,
  * por Mercado Pago (`pay_method: 'mp'`) o por transferencia (`'transfer'`).
@@ -683,18 +707,22 @@ async function createBooking(st, env, body, customer = null) {
     throw err;
   }
   if (gift && giftTotal) { gift.balance -= giftTotal; if (gift.balance <= 0) gift.status = 'used'; gift.history.push({ at: iso(env), amount: -giftTotal, note: `Turno ${made[0].code}` }); }
-  const due = sum(made, 'deposit_due');
+  let due = sum(made, 'deposit_due');
   const lead = made[0];
   const payee = payeeFor(st, made);
   if (payee) for (const b of made) b.payee_id = payee.id;
   if (due > 0) {
     const canTransfer = !!P.transferEnabled && (hasBank(payee?.bank) || transferOn(P));
     const canMp = mpOn(P) && mpReady(st, env, lead);
+    if (body.pay_method === 'transfer' && !canTransfer && canMp && transferPct(st)) {
+      // La clienta vio el precio con descuento por transferencia, pero quien la atiende no puede recibirla: que elija de nuevo, sin cobrarle otro precio.
+      for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
+      fail(422, 'Este turno no se puede pagar por transferencia. Elegí Mercado Pago para reservarlo.', { errors: { pay_method: 'No disponible' }, motivo: 'sin_cobro' });
+    }
     const method = body.pay_method === 'transfer' && canTransfer ? 'transfer' : canMp ? 'mp' : canTransfer ? 'transfer' : '';
     if (!method) {
       // Nadie puede cobrar esta seña online (la asesora no tiene Mercado Pago ni cuenta, y la casa tampoco): no se reserva.
       for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
-      if (gift && giftTotal) { gift.balance += giftTotal; if (gift.status === 'used') gift.status = 'active'; gift.history.pop(); }
       fail(409, 'Por ahora este turno no se puede señar online. Escribinos por WhatsApp y te lo reservamos.', { motivo: 'sin_cobro' });
     }
     let holdUntil = env.now() + (Number(st.settings.booking.holdMinutes) || 30) * 60e3;
@@ -703,16 +731,16 @@ async function createBooking(st, env, body, customer = null) {
       holdUntil = Math.min(env.now() + (Number(P.transferHoldHours) || 12) * 3600e3, localToMs(lead.start) - 3600e3);
       if (holdUntil < env.now() + 30 * 60e3) {
         for (const b of made) { refundGift(st, b); st.bookings.splice(st.bookings.indexOf(b), 1); }
-        if (gift && giftTotal) { gift.balance += giftTotal; if (gift.status === 'used') gift.status = 'active'; gift.history.pop(); }
         fail(422, mpOn(P) ? 'El turno es muy pronto para esperar una transferencia: pagá la seña con Mercado Pago.' : 'El turno es muy pronto para esperar una transferencia: elegí un horario más adelante o escribinos por WhatsApp.', { errors: { pay_method: 'Muy pronto para transferir' }, motivo: 'muy_pronto' });
       }
     }
+    if (method === 'transfer') { for (const b of made) applyTransferDiscount(st, b); due = sum(made, 'deposit_due'); }
     for (const b of made) Object.assign(b, { status: method === 'transfer' ? 'pending_transfer' : 'pending_payment', pay_method: method, hold_until: new Date(holdUntil).toISOString() });
     if (method === 'mp') {
       const url = await env.createPayment({ kind: 'booking', token: lead.token, title: `Seña · ${made.map((b) => b.service_name).join(' + ')} · ${longDate(lead.start)}`, amount: due, email: lead.email, ref: lead.code, ...mpAccount(st, lead) });
       for (const b of made) b.pay_url = url;
     } else {
-      for (const b of made) b.history.push({ at: iso(env), text: `Reservado: seña de ${fmtMoney(due)} por transferencia, a verificar` });
+      for (const b of made) b.history.push({ at: iso(env), text: `Reservado: seña de ${fmtMoney(due)} por transferencia, a verificar${b.transfer_discount ? ` · descuento por transferencia ${fmtMoney(b.transfer_discount)}` : ''}` });
       await mailClient(st, env, 'booking_transfer', lead, { holdUntil: longDate(msToLocal(Date.parse(lead.hold_until))) });
       await mailTeam(st, env, 'staff_transfer', lead);
       alertNew(st, env, made);
@@ -1020,7 +1048,6 @@ function serviceInput(st, body, prev = {}) {
   if (body.price !== undefined) s.price = body.price === '' || body.price === null ? null : Math.max(0, Math.round(Number(body.price) || 0));
   if (body.deposit !== undefined) s.deposit = body.deposit === '' || body.deposit === null ? DEPOSIT_DEFAULT : Math.max(0, Math.round(Number(body.deposit) || 0));
   if (s.deposit === undefined) s.deposit = DEPOSIT_DEFAULT;
-  if (body.price_transfer !== undefined) s.price_transfer = body.price_transfer === '' || body.price_transfer === null ? null : Math.max(0, Math.round(Number(body.price_transfer) || 0)) || null;
   if (body.includes !== undefined) s.includes = (Array.isArray(body.includes) ? body.includes : String(body.includes).split('\n')).map((x) => clean(x, 240)).filter(Boolean).slice(0, 12);
   if (body.days !== undefined) s.days = (body.days || []).map(Number).filter((d) => d >= 0 && d <= 6);
   for (const k of ['visible', 'featured']) if (body[k] !== undefined) s[k] = !!body[k];
@@ -1686,10 +1713,10 @@ export async function handle(st, env, req) {
     if (method === 'POST' && seg[2] === 'pay-mp') {
       const list = groupOf(st, b).filter((x) => x.status === 'pending_transfer');
       if (!list.length || !mpOn(st.settings.pay) || !mpReady(st, env, list[0])) fail(409, 'Esta reserva no se puede pagar con Mercado Pago.');
-      const due = sum(list, 'deposit_due');
+      const due = list.reduce((a, x) => a + (x.without_transfer || x).deposit_due, 0); // el descuento es solo por transferencia
       const url = await env.createPayment({ kind: 'booking', token: list[0].token, title: `Seña · ${list.map((x) => x.service_name).join(' + ')} · ${longDate(list[0].start)}`, amount: due, email: list[0].email, ref: list[0].code, ...mpAccount(st, list[0]) });
       const hold = new Date(Math.max(Date.parse(list[0].hold_until), env.now() + (Number(st.settings.booking.holdMinutes) || 30) * 60e3)).toISOString();
-      for (const x of list) { Object.assign(x, { status: 'pending_payment', pay_method: 'mp', pay_url: url, hold_until: hold }); x.history.push({ at: iso(env), text: 'Cambió a pagar con Mercado Pago' }); }
+      for (const x of list) { if (x.without_transfer) { Object.assign(x, x.without_transfer, { transfer_discount: 0 }); delete x.without_transfer; } Object.assign(x, { status: 'pending_payment', pay_method: 'mp', pay_url: url, hold_until: hold }); x.history.push({ at: iso(env), text: 'Cambió a pagar con Mercado Pago' }); }
       return ok({ booking: publicBooking(st, env, b), pay_url: url });
     }
   }
@@ -1906,7 +1933,7 @@ export async function handle(st, env, req) {
     }
   }
   if (A[0] === 'services') {
-    if (method === 'GET') return ok({ services: [...st.services].sort((a, b) => a.position - b.position), categories: st.settings.categories, resources: st.settings.resources, worksBefore: st.settings.site.worksBefore || '', maxWorks: MAX_WORKS });
+    if (method === 'GET') return ok({ services: [...st.services].sort((a, b) => a.position - b.position), categories: st.settings.categories, resources: st.settings.resources, worksBefore: st.settings.site.worksBefore || '', maxWorks: MAX_WORKS, transfer_discount: transferPct(st) });
     if (method === 'POST' && !A[1]) {
       const s = serviceInput(st, { mode: 'online', duration: 60, visible: true, category: st.settings.categories[0].key, resource: st.settings.resources[0].key, ...body }, { includes: [], days: [], tag: '', short: '', image: '', whatsapp: '', featured: false });
       s.id = ++st.ids.service; s.position = st.services.length; s.slug = slugify(s.name) + (st.services.some((x) => x.slug === slugify(s.name)) ? '-' + s.id : '');
@@ -1921,7 +1948,6 @@ export async function handle(st, env, req) {
       st.services[i] = serviceInput(st, body, prev);
       const n = st.services[i], diff = [];
       if (prev.price !== n.price) diff.push(`precio ${prev.price ? fmtMoney(prev.price) : '—'} → ${n.price ? fmtMoney(n.price) : '—'}`);
-      if ((prev.price_transfer ?? null) !== (n.price_transfer ?? null)) diff.push(`precio con transferencia ${prev.price_transfer ? fmtMoney(prev.price_transfer) : '—'} → ${n.price_transfer ? fmtMoney(n.price_transfer) : '—'}`);
       if ((prev.deposit ?? DEPOSIT_DEFAULT) !== (n.deposit ?? DEPOSIT_DEFAULT)) diff.push(`seña ${fmtMoney(prev.deposit ?? DEPOSIT_DEFAULT)} → ${fmtMoney(n.deposit ?? DEPOSIT_DEFAULT)}`);
       if (prev.duration !== n.duration) diff.push(`duración ${prev.duration} → ${n.duration} min`);
       if (prev.visible !== n.visible) diff.push(n.visible ? 'visible' : 'oculto');
@@ -2030,6 +2056,7 @@ export async function handle(st, env, req) {
         ensure(st);
         for (const k of ['alias', 'cbu', 'holder', 'bank', 'cuit']) if (body[k] !== undefined) S.pay[k] = clean(body[k], 120);
         for (const k of ['mpEnabled', 'transferEnabled']) if (body[k] !== undefined) S.pay[k] = !!body[k];
+        if (body.transferDiscount !== undefined) S.pay.transferDiscount = Math.max(0, Math.min(90, Math.round(Number(body.transferDiscount) || 0)));
         if (body.transferHoldHours !== undefined) S.pay.transferHoldHours = Math.max(1, Math.min(72, Math.round(Number(body.transferHoldHours) || 12)));
         if (S.pay.cbu && !/^\d{22}$/.test(S.pay.cbu.replace(/\D/g, ''))) fail(422, 'El CBU/CVU tiene que tener 22 números.');
         if (!S.pay.mpEnabled && !transferOn(S.pay)) fail(422, 'Dejá al menos un medio de pago: Mercado Pago o transferencia con alias o CBU.');
