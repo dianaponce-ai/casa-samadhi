@@ -6,6 +6,9 @@
 <title>Panel · Casa Samadhi</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Italiana&family=Jost:wght@300;400;500&display=swap">
+<link rel="manifest" href="/panel.webmanifest">
+<link rel="apple-touch-icon" href="/media/panel-192.png">
+<meta name="apple-mobile-web-app-title" content="Samadhi Panel">
 <link rel="stylesheet" href="/admin/admin.css">
 </head>
 <body>
@@ -27,6 +30,8 @@
     <div class="side-foot"><div class="whoami" id="whoami"></div><a href="/" target="_blank" rel="noopener">Ver la web ↗</a><button id="logout">Salir</button></div>
   </aside>
   <main class="main" id="view" tabindex="-1"></main>
+  <div id="alarm" class="alarm" hidden></div>
+  <div id="alarmNew" class="alarm-new" role="alertdialog" aria-label="Turno nuevo" hidden></div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <script src="/admin/admin.js" type="module"></script>

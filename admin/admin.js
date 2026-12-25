@@ -46,6 +46,7 @@ function confirmInline(anchor, message, onYes, yesLabel = 'Confirmar') {
 // ── Sesión ───────────────────────────────────────────────
 async function showLogin() {
   if (EMBED) return EMBED.exit();
+  alarmStop();
   $('#app').hidden = true; $('#login').hidden = false;
   try { const r = await fetch('/api/admin/setup-needed').then((r) => r.json()); $('#lHint').hidden = !r.needed; } catch {}
   $('#lEmail').focus();
@@ -54,7 +55,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#lErr').textContent = '';
   try { await api('/login', { method: 'POST', body: { email: $('#lEmail').value, password: $('#lPass').value } }); $('#lPass').value = ''; boot(); } catch (err) { $('#lErr').textContent = err.message; }
 });
-$('#logout').addEventListener('click', async () => { if (EMBED) return EMBED.exit(true); await api('/logout', { method: 'POST', body: {} }).catch(() => {}); location.href = '/'; });
+$('#logout').addEventListener('click', async () => { await alarmLogout(); if (EMBED) return EMBED.exit(true); await api('/logout', { method: 'POST', body: {} }).catch(() => {}); location.href = '/'; });
 ROOT.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (a && EMBED) { e.preventDefault(); navTo(a.getAttribute('href').slice(1)); } });
 
 // ── Navegación ───────────────────────────────────────────
@@ -1311,6 +1312,7 @@ function switchUser(me, to) {
 }
 /** Cartel fijo mientras alguien de administración mira el panel como una asesora. */
 function renderViewAs() {
+  alarmStart();
   let bar = document.getElementById('viewAs');
   document.body.classList.toggle('viewing', !!ME?.viewing_as);
   if (!ME?.viewing_as) { bar?.remove(); return; }
@@ -1319,6 +1321,142 @@ function renderViewAs() {
   bar.querySelector('#vaStop').onclick = async () => {
     try { const r = await api('/view-as/stop', { method: 'POST', body: {} }); const back = ME.id; switchUser(r.me, `asesora/${back}`); } catch (err) { toast(err.message, true); }
   };
+}
+
+// ── Alarma de turnos nuevos ──────────────────────────────
+// Con el panel en pantalla pregunta cada 20 segundos y hace sonar la alarma. Si el teléfono da permiso, además llega una
+// notificación (Web Push), que suena con la pantalla bloqueada o el panel en segundo plano. Se activa una vez por teléfono.
+const AL = { on: false, timer: 0, last: null, busy: false, unlocked: false, push: '', audio: null, left: 0, list: [], open: false };
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: (k) => { try { localStorage.removeItem(k); } catch {} } };
+const AL_ON = 'casa-alarma', alLastKey = () => 'casa-alarma-visto-' + ME.id;
+const alAllowed = () => !ME.viewing_as && (isAdmin() || ME.role === 'pro');
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canPush = () => !EMBED && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+/** Arma un sonido WAV con las notas pedidas: [frecuencia, segundo en que empieza]. */
+function wav(notes, secs) {
+  const rate = 22050, n = Math.floor(rate * secs), v = new DataView(new ArrayBuffer(44 + n * 2));
+  const txt = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  txt(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); txt(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); txt(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    let s = 0; const t = i / rate;
+    for (const [f, at] of notes) if (t >= at) { const d = t - at; s += Math.min(1, d * 200) * Math.exp(-d * 5) * (Math.sin(2 * Math.PI * f * d) + 0.4 * Math.sin(4 * Math.PI * f * d)); }
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s * 0.6)) * 32767, true);
+  }
+  return URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
+}
+function alarmAudio() {
+  if (AL.audio) return AL.audio;
+  AL.silent = wav([], 0.05);
+  AL.sound = wav([[880, 0], [1175, 0.18], [1568, 0.36], [880, 0.95], [1175, 1.13], [1568, 1.31]], 2.6);
+  AL.audio = new Audio();
+  AL.audio.onended = () => { if (AL.left > 0) { AL.left--; AL.audio.play().catch(() => {}); navigator.vibrate?.([300, 120, 300]); } };
+  return AL.audio;
+}
+/** Los navegadores solo dejan sonar después de un toque: el primero que haga en el panel habilita el sonido. */
+function alarmUnlock() {
+  if (!AL.on || AL.unlocked) return;
+  const a = alarmAudio(); AL.left = 0; a.src = AL.silent;
+  a.play().then(() => { AL.unlocked = true; if (AL.list.length) ring(); }).catch(() => {});
+}
+document.addEventListener('click', alarmUnlock);
+/** Suena `times` veces, o hasta que alguien toque el aviso. */
+function ring(times = 6) {
+  const a = alarmAudio(); a.src = AL.sound; AL.left = times - 1; AL.unlocked = true;
+  navigator.vibrate?.([300, 120, 300]);
+  return a.play().catch(() => { AL.unlocked = false; AL.left = 0; });
+}
+function hush() { AL.left = 0; AL.audio?.pause(); }
+function alarmStop() { clearTimeout(AL.timer); AL.on = false; AL.last = null; AL.list = []; hush(); $('#alarm').hidden = true; $('#alarmNew').hidden = true; }
+function alarmStart() {
+  alarmStop();
+  if (!ME.id || !alAllowed()) return;
+  AL.on = store.get(AL_ON) === '1'; AL.open = false;
+  renderAlarm();
+  if (AL.on) { alarmPoll(); alarmPush(false); }
+}
+async function alarmPoll() {
+  clearTimeout(AL.timer);
+  if (!AL.on || AL.busy) return;
+  const who = ME.id;
+  if (!(EMBED && EMBED.root.host.hidden)) {
+    AL.busy = true;
+    try {
+      if (AL.last === null) { const saved = store.get(alLastKey()); AL.last = saved === null ? null : Number(saved); }
+      const r = await api('/alerts' + (AL.last === null ? '' : '?after=' + AL.last));
+      if (AL.on && ME.id === who) {
+        // Si la base se reinició, el número vuelve a empezar.
+        AL.last = r.last; store.set(alLastKey(), r.last);
+        if (r.alerts.length) { AL.list.push(...r.alerts); renderAlarmNew(); ring(); }
+      }
+    } catch {} finally { AL.busy = false; }
+  }
+  if (AL.on) { clearTimeout(AL.timer); AL.timer = setTimeout(alarmPoll, document.hidden ? 60e3 : 20e3); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && AL.on) alarmPoll(); });
+if (!EMBED && 'serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+  if (e.data?.type === 'turno-nuevo' && AL.on) alarmPoll();
+  if (e.data?.type === 'ver-turno') { alarmSeen(); navTo('turno/' + Number(e.data.id)); }
+});
+/** Registra este teléfono para las notificaciones. Con ask pide el permiso (tiene que venir de un toque). */
+async function alarmPush(ask) {
+  if (!canPush()) { AL.push = isIos() && !navigator.standalone ? 'ios' : 'no'; return renderAlarm(); }
+  try {
+    const perm = ask && Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+    if (perm !== 'granted') { AL.push = perm === 'denied' ? 'denied' : 'ask'; return renderAlarm(); }
+    const { key } = await api('/alerts');
+    const reg = await navigator.serviceWorker.register('/panel-sw.js', { scope: '/admin' });
+    const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    if (!reg.active) await new Promise((ok) => { const w = reg.installing || reg.waiting; w.addEventListener('statechange', () => w.state === 'activated' && ok()); });
+    let sub = await reg.pushManager.getSubscription();
+    const old = sub?.options?.applicationServerKey && new Uint8Array(sub.options.applicationServerKey);
+    if (old && (old.length !== raw.length || old.some((x, i) => x !== raw[i]))) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    if (!AL.on) return;
+    await api('/alerts/subscribe', { method: 'POST', body: sub.toJSON() });
+    AL.push = 'ok';
+  } catch (e) { console.warn('Notificaciones:', e.message); AL.push = 'error'; }
+  renderAlarm();
+}
+async function alarmPushOff() {
+  if (!canPush()) return;
+  try {
+    const sub = await (await navigator.serviceWorker.getRegistration('/admin'))?.pushManager.getSubscription();
+    if (sub) { await api('/alerts/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }); await sub.unsubscribe(); }
+  } catch {}
+}
+/** Al salir, este teléfono deja de avisar (al volver a entrar se activa solo). */
+async function alarmLogout() { const on = AL.on; alarmStop(); if (on) await alarmPushOff(); }
+const PUSH_TEXT = {
+  '': 'Activando las notificaciones…',
+  ok: 'También suena con el teléfono bloqueado o el panel en segundo plano, mientras tu sesión esté abierta.',
+  ios: 'Por ahora suena solo con el panel en pantalla. Para que suene con el iPhone bloqueado: tocá Compartir, <b>Agregar a inicio</b>, abrí el panel desde ese ícono, entrá con tu usuario y activá la alarma ahí.',
+  denied: 'Por ahora suena solo con el panel en pantalla: las notificaciones están bloqueadas para esta web. Habilitalas en los ajustes del navegador y volvé a entrar.',
+  ask: 'Por ahora suena solo con el panel en pantalla. <button class="link" id="alAsk">Permitir notificaciones</button> para que suene con el teléfono bloqueado.',
+  no: 'Suena mientras el panel está abierto en pantalla.',
+  error: 'Por ahora suena solo con el panel en pantalla: no pudimos activar las notificaciones. <button class="link" id="alAsk">Probar de nuevo</button>',
+};
+function renderAlarm() {
+  const el = $('#alarm');
+  el.hidden = !alAllowed();
+  el.innerHTML = !AL.on ? '<button class="alarm-btn off" id="alOn">🔔 Activar alarma de turnos</button>'
+    : `${AL.open ? `<div class="alarm-box"><b>Alarma de turnos nuevos</b><p>${isPro() ? 'Suena cuando entra un turno para vos.' : 'Suena cuando entra un turno nuevo.'} ${PUSH_TEXT[AL.push] || ''}</p><div class="actions"><button class="btn sm" id="alTest">Probar sonido</button><button class="btn sm" id="alOff">Desactivar acá</button></div></div>` : ''}<button class="alarm-btn" id="alMenu" aria-expanded="${AL.open}" aria-label="Alarma de turnos activada" title="Alarma de turnos activada">🔔</button>`;
+  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+  on('#alOn', () => { store.set(AL_ON, '1'); store.del(alLastKey()); AL.last = null; AL.on = true; AL.open = true; renderAlarm(); ring(1); toast('Alarma activada: así va a sonar'); alarmPoll(); alarmPush(true); });
+  on('#alMenu', () => { AL.open = !AL.open; renderAlarm(); });
+  on('#alTest', () => ring(1));
+  on('#alAsk', () => alarmPush(true));
+  on('#alOff', async () => { store.set(AL_ON, '0'); alarmStop(); renderAlarm(); toast('Alarma desactivada en este dispositivo'); await alarmPushOff(); });
+}
+function alarmSeen() { hush(); AL.list = []; $('#alarmNew').hidden = true; }
+function renderAlarmNew() {
+  const el = $('#alarmNew'), l = AL.list, a = l[l.length - 1];
+  el.hidden = false;
+  el.innerHTML = `<div class="t">🔔 ${l.length > 1 ? `${l.length} turnos nuevos` : 'Turno nuevo'}</div>
+    ${l.slice(-3).reverse().map((x) => `<p><b>${esc(x.name)}</b><br>${esc(x.service)}<br>${esc(x.when)}${x.pro ? ` · con ${esc(x.pro)}` : ''}${x.pending ? '<br><span class="muted">Esperando la transferencia de la seña</span>' : ''}</p>`).join('')}
+    <div class="actions"><button class="btn primary" id="anGo">${l.length > 1 ? 'Ver turnos' : 'Ver turno'}</button><button class="btn" id="anOk">Listo</button></div>`;
+  $('#anGo').onclick = () => { const to = l.length > 1 ? 'turnos' : 'turno/' + a.id; alarmSeen(); navTo(to); };
+  $('#anOk').onclick = alarmSeen;
 }
 
 // ── Arranque ─────────────────────────────────────────────

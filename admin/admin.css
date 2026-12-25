@@ -403,3 +403,15 @@ body.viewing .main { padding-top: 84px; }
 #pfCard #pf_type { margin: 0; }
 #pfCard #pf_example { background: var(--oliva-2); border-radius: 8px; padding: 10px 12px; margin: 0; color: var(--ink); }
 #pfCard #pf_example:empty { display: none; }
+
+/* Alarma de turnos nuevos */
+.alarm { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 45; display: grid; gap: 10px; justify-items: end; }
+.alarm-btn { min-width: 48px; height: 48px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); font-size: 20px; }
+.alarm-btn.off { padding: 0 18px; font-size: 14px; background: var(--dorado); border-color: var(--dorado); color: #fff; }
+.alarm-box { width: min(300px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 14px 16px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); font-size: 13px; }
+.alarm-box p { margin: 6px 0 12px; color: var(--muted); }
+.alarm-box .link { text-decoration: underline; color: var(--ink); }
+.alarm-new { position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 95; width: min(380px, calc(100vw - 24px)); background: var(--panel); border: 2px solid var(--dorado); border-radius: 14px; padding: 18px 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, .28); }
+.alarm-new .t { font-family: var(--display); font-size: 26px; line-height: 1.1; }
+.alarm-new p { margin: 10px 0; }
+.alarm-new .actions { margin-top: 14px; }

@@ -24,6 +24,8 @@ function ensure(st) {
   st.ids.audit = st.ids.audit || 0;
   st.cash = st.cash || { moves: [], closings: [] };
   st.ids.cash = st.ids.cash || 0;
+  st.push = { keys: null, sent: 0, subs: [], ...(st.push || {}) };
+  st.ids.alert = st.ids.alert || 0;
   st.integrations = st.integrations || {};
   st.integrations.google = { enabled: false, place_id: '', place_name: '', key: '', data: null, fetched_at: '', tried_at: '', last_error: '', ...(st.integrations.google || {}) };
   st.integrations.nifty = { enabled: false, url: '', secret: '', sent: 0, last_ok: '', last_error: '', fails: 0, retry_at: 0, ...(st.integrations.nifty || {}) };
@@ -211,7 +213,7 @@ function migrate(st) {
 export function serviceWhatsapp(st) {
   return st.settings.site.whatsapp;
 }
-export const COLLECTIONS = ['settings', 'services', 'bookings', 'giftcards', 'blocks', 'events', 'withdrawals', 'emails', 'staff', 'payments', 'ids', 'meta', 'customers', 'resets', 'crm', 'audit', 'cash', 'integrations'];
+export const COLLECTIONS = ['settings', 'services', 'bookings', 'giftcards', 'blocks', 'events', 'withdrawals', 'emails', 'staff', 'payments', 'ids', 'meta', 'customers', 'resets', 'crm', 'audit', 'cash', 'integrations', 'push'];
 export const ROLES = { webmaster: 'Web master', admin: 'Administración', staff: 'Recepción', pro: 'Asesora de belleza' };
 /** Administración y web master tienen los mismos permisos en el panel. */
 // Una asesora también puede ser administradora (is_admin): ve y maneja todo el panel, y sigue atendiendo turnos y cobrando comisión.
@@ -231,7 +233,7 @@ export function seedState() {
       site: { ...SITE }, booking: { ...BOOKING }, pay: structuredClone(PAYMENTS), hours: structuredClone(HOURS), giftcards: structuredClone(GIFTCARDS),
       resources: structuredClone(RESOURCES), categories: structuredClone(CATEGORIES), content: { faq: structuredClone(FAQ), terms: TERMS }, emails: structuredClone(EMAIL_DEFAULTS),
     },
-    meta: { lastDaily: '', migrations: Object.keys(MIGRATIONS) }, customers: [], resets: [], crm: {}, audit: [], cash: { moves: [], closings: [] }, integrations: {},
+    meta: { lastDaily: '', migrations: Object.keys(MIGRATIONS) }, customers: [], resets: [], crm: {}, audit: [], cash: { moves: [], closings: [] }, integrations: {}, push: { keys: null, sent: 0, subs: [] },
     services: [], bookings: [], giftcards: [], blocks: [], events: [], withdrawals: [], emails: [], staff: [], payments: [],
     ids: { service: 0, booking: 0, gift: 0, block: 0, event: 0, withdrawal: 0, email: 0, staff: 0, payment: 0, audit: 0, bookingNumber: 1000 },
   };
@@ -711,9 +713,11 @@ async function createBooking(st, env, body, customer = null) {
       for (const b of made) b.history.push({ at: iso(env), text: `Reservado: seña de ${fmtMoney(due)} por transferencia, a verificar` });
       await mailClient(st, env, 'booking_transfer', lead, { holdUntil: longDate(msToLocal(Date.parse(lead.hold_until))) });
       await mailTeam(st, env, 'staff_transfer', lead);
+      alertNew(st, env, made);
     }
   } else {
     for (const b of made) { b.pay_method = giftTotal ? 'gift' : 'none'; b.history.push({ at: iso(env), text: giftTotal ? 'Confirmado con gift card' : 'Confirmado sin seña' }); }
+    alertNew(st, env, made);
     await confirmEmails(st, env, lead);
   }
   return { booking: publicBooking(st, env, lead), pay_url: lead.pay_url };
@@ -827,6 +831,7 @@ export async function applyPayment(st, env, { kind, token: tk, status, amount, p
           x.history.push({ at: iso(env), text: free ? 'Seña acreditada fuera de término; el horario seguía libre.' : 'Seña acreditada fuera de término y el horario ya estaba ocupado: hay que reprogramar o devolver.' });
         } else { x.status = 'confirmed'; x.history.push({ at: iso(env), text: `Seña acreditada por Mercado Pago (${fmtMoney(x.deposit_paid)})` }); }
       }
+      alertNew(st, env, open);
       if (open.some((x) => x.status === 'attention')) await mailTeam(st, env, 'staff_attention', b);
       else await confirmEmails(st, env, b);
     }
@@ -1486,6 +1491,77 @@ async function googleRoute(st, env, method, A, body, staff) {
   fail(404, 'No existe esa ruta.');
 }
 
+// ── Alarma de turnos nuevos ──────────────────────────────
+// Suena en el panel de administración y de la asesora del turno. Cada reserva que entra recibe un número (alert_n):
+// el panel abierto pregunta qué hay después del último que vio y, además, se manda una notificación (Web Push) a los
+// teléfonos que la activaron, para que suene con la pantalla bloqueada. Una reserva con Mercado Pago avisa al pagarse la seña.
+const ALERT_HOURS = 12;
+const hearsAlerts = (u) => isAdminRole(u) || u?.role === 'pro';
+/** Marca una reserva como nueva para la alarma (una sola vez). `by`: quien la cargó en el panel, que no necesita el aviso. */
+function alertNew(st, env, list, by = null) {
+  const fresh = list.filter((b) => !b.alert_n);
+  if (!fresh.length) return;
+  const n = (st.ids.alert = (st.ids.alert || 0) + 1);
+  for (const b of fresh) Object.assign(b, { alert_n: n, alert_at: iso(env), alert_by: by?.id || null });
+}
+/** Los avisos posteriores a `after` que le tocan a este usuario: administración, todos; una asesora, los suyos. */
+function alertsFor(st, env, u, after) {
+  const since = new Date(env.now() - ALERT_HOURS * 3600e3).toISOString();
+  const byN = new Map();
+  for (const b of st.bookings) {
+    if (!(b.alert_n > after) || b.alert_at < since || !ACTIVE.includes(b.status) || b.alert_by === u.id) continue;
+    if (!isAdminRole(u) && b.pro_id !== u.id) continue;
+    byN.set(b.alert_n, [...(byN.get(b.alert_n) || []), b]);
+  }
+  return [...byN].sort(([a], [c]) => a - c).map(([n, l]) => {
+    l.sort((a, c) => a.start.localeCompare(c.start));
+    return { n, id: l[0].id, name: l[0].name, service: l.map((b) => b.service_name).join(' + '), start: l[0].start, when: longDate(l[0].start), pro: isAdminRole(u) ? [...new Set(l.map((b) => b.pro_name).filter(Boolean))].join(', ') : '', pending: l[0].status === 'pending_transfer' };
+  });
+}
+// Solo se mandan avisos a los servicios de notificaciones de los navegadores (Chrome, Safari, Firefox y Edge).
+const PUSH_HOSTS = /(^|\.)(googleapis\.com|google\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+function pushSub(b) {
+  let u; try { u = new URL(String(b?.endpoint || '')); } catch { u = null; }
+  const p256dh = String(b?.keys?.p256dh || ''), auth = String(b?.keys?.auth || '');
+  if (!u || u.protocol !== 'https:' || u.port || !PUSH_HOSTS.test(u.hostname) || u.href.length > 1000 || !/^[\w-]{80,100}={0,2}$/.test(p256dh) || !/^[\w-]{20,30}={0,2}$/.test(auth)) fail(422, 'Este navegador no permite avisos con el panel cerrado.');
+  return { endpoint: u.href, keys: { p256dh, auth } };
+}
+function alertsRoute(st, env, method, A, q, body, staff, sessionExp) {
+  if (!hearsAlerts(staff)) fail(403, 'La alarma de turnos es para administración y asesoras.');
+  if (method === 'GET' && !A[1]) return { last: st.ids.alert, key: st.push.keys?.publicKey || '', alerts: q.after === undefined ? [] : alertsFor(st, env, staff, Number(q.after) || 0) };
+  // El aviso vale mientras dure la sesión de ese teléfono; al volver a entrar, el panel lo renueva.
+  if (method === 'POST' && A[1] === 'subscribe') {
+    const s = pushSub(body);
+    const rest = st.push.subs.filter((x) => x.endpoint !== s.endpoint);
+    const mine = rest.filter((x) => x.staff_id === staff.id).slice(-9);
+    st.push.subs = [...rest.filter((x) => x.staff_id !== staff.id), ...mine, { ...s, staff_id: staff.id, exp: Number(sessionExp) || 0 }];
+    return { ok: true };
+  }
+  if (method === 'POST' && A[1] === 'unsubscribe') {
+    st.push.subs = st.push.subs.filter((x) => x.endpoint !== String(body.endpoint || ''));
+    return { ok: true };
+  }
+  fail(404, 'No existe esa ruta.');
+}
+export const pushPending = (st) => !!st.push?.keys && (st.ids.alert || 0) > (st.push.sent || 0);
+/** Avisos para mandar a los teléfonos. Quedan marcados como enviados en el momento, así dos copias del servidor no los repiten. */
+export function pushTake(st, env) {
+  ensure(st);
+  if (!pushPending(st)) return null;
+  const after = st.push.sent || 0;
+  st.push.sent = st.ids.alert;
+  st.push.subs = st.push.subs.filter((s) => s.exp * 1000 > env.now());
+  const jobs = [];
+  for (const s of st.push.subs) {
+    const u = st.staff.find((x) => x.id === s.staff_id && x.active !== false);
+    if (!hearsAlerts(u)) continue;
+    for (const a of alertsFor(st, env, u, after)) jobs.push({ sub: { endpoint: s.endpoint, keys: s.keys }, data: { n: a.n, id: a.id, title: `Turno nuevo · ${a.name}`, body: `${a.service}\n${a.when}${a.pro ? ` · con ${a.pro}` : ''}${a.pending ? '\nEsperando la transferencia de la seña' : ''}` } });
+  }
+  return { keys: st.push.keys, jobs };
+}
+/** Saca los teléfonos que ya no aceptan avisos. */
+export function pushGone(st, endpoints) { st.push.subs = st.push.subs.filter((s) => !endpoints.includes(s.endpoint)); }
+
 // ── Router ───────────────────────────────────────────────
 /**
  * req: { method, path, query, body, staff } · devuelve { status, body, session? }
@@ -1622,6 +1698,8 @@ export async function handle(st, env, req) {
       return ok({ ...myProfile(st, env, p, month), me: staffView(p) });
     }
   }
+  // Alarma de turnos nuevos: lo que entró desde el último aviso y los teléfonos que avisan con el panel cerrado.
+  if (A[0] === 'alerts') return ok(alertsRoute(st, env, method, A, q, body, staff, req.sessionExp));
   // Las asesoras solo ven sus turnos, sus servicios y sus comisiones.
   // (salvo la que también es administradora: esa ve todo).
   if (staff.role === 'pro' && !staff.is_admin) return ok(await proRoute(st, env, method, A, q, body, staff));
@@ -2164,6 +2242,7 @@ async function panelBookings(st, env, staff, body, { me = null } = {}) {
     throw err;
   }
   for (const b of made) audit(st, env, staff, `Cargó el turno ${b.code}: ${b.service_name} · ${b.start}${b.pro_name ? ` · con ${b.pro_name}` : ''} · ${b.name}`, { booking_id: b.id });
+  alertNew(st, env, made, staff);
   if (made[0].email && body.notify) await mailClient(st, env, 'booking_confirmed', made[0]);
   await mailPros(st, env, 'pro_booking', me ? [] : made);
   return made;

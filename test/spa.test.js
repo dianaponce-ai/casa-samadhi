@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seedState, handle, tick, slotsFor, ApiError, googleJob, googleDone } from '../server/core/spa-core.js';
+import { seedState, handle, tick, slotsFor, ApiError, googleJob, googleDone, pushTake, pushGone } from '../server/core/spa-core.js';
 
 // Reloj fijo: martes 3 de noviembre de 2026, 9:00 en Argentina (12:00 UTC)
 function makeEnv(start = Date.UTC(2026, 10, 3, 12, 0)) {
@@ -1102,4 +1102,46 @@ test('cargar turno: administración elige "Otra hora (libre)" aunque se superpon
   const web = await call(st, env, 'GET', '/api/availability?service=1&days=2');
   assert.ok(web.days.every((d) => d.slots.every((t) => /:(00|30)$/.test(t))));
   await assert.rejects(call(st, env, 'POST', '/api/bookings', { service_id: 2, date: '2026-11-05', time: '10:45', free: true, ...who }), (e) => e.status === 409);
+});
+
+test('alarma de turnos: avisa a administración y a la asesora del turno, una sola vez y sin el que lo cargó', async () => {
+  const st = bare(), env = makeEnv();
+  st.staff = [{ id: 1, name: 'Admin', email: 'a@a.com', role: 'admin', password_hash: 'x$1' }, { id: 2, name: 'Ana', email: 'p@a.com', role: 'pro', services: [1], password_hash: 'x$1' }, { id: 3, name: 'Bea', email: 'b@a.com', role: 'pro', services: [2], password_hash: 'x$1' }, { id: 4, name: 'Rec', email: 'r@a.com', role: 'staff', password_hash: 'x$1' }];
+  st.ids.staff = 4;
+  const [admin, ana, bea, rec] = st.staff;
+  const alerts = async (u, after = 0) => (await call(st, env, 'GET', '/api/admin/alerts?after=' + after, {}, u)).alerts;
+  // Con Mercado Pago avisa recién cuando se acredita la seña.
+  const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-04', time: '10:00', ...who });
+  assert.equal((await alerts(admin)).length, 0);
+  await call(st, env, 'POST', '/api/pay/simulate', { kind: 'booking', token: r.booking.token, result: 'approved' });
+  const [a] = await alerts(admin);
+  assert.equal(a.name, 'Ana Prueba'); assert.equal(a.pro, 'Ana');
+  assert.equal((await alerts(ana)).length, 1);
+  assert.equal((await alerts(bea)).length, 0);
+  assert.equal((await alerts(admin, a.n)).length, 0);
+  await assert.rejects(alerts(rec), (e) => e.status === 403);
+  // Cargado en el panel: le avisa a la asesora, no a quien lo cargó.
+  await call(st, env, 'POST', '/api/admin/bookings', { items: [{ service_id: 1, time: '15:00', pro_id: 2 }], date: '2026-11-04', name: 'Otra Clienta' }, admin);
+  assert.equal((await alerts(admin, a.n)).length, 0);
+  assert.equal((await alerts(ana, a.n)).length, 1);
+});
+
+test('alarma de turnos: notificaciones solo a sesiones abiertas y servicios conocidos', async () => {
+  const st = bare(), env = makeEnv();
+  st.staff = [{ id: 1, name: 'Admin', email: 'a@a.com', role: 'admin', password_hash: 'x$1' }, { id: 2, name: 'Ana', email: 'p@a.com', role: 'pro', services: [1], password_hash: 'x$1' }];
+  st.push.keys = { publicKey: 'pub', privateKey: 'priv' };
+  const keys = { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, now = env.now() / 1000;
+  const on = (staff, endpoint, exp) => handle(st, env, { method: 'POST', path: '/api/admin/alerts/subscribe', query: {}, body: { endpoint, keys }, staff, sessionExp: exp });
+  await assert.rejects(on(st.staff[0], 'https://169.254.169.254/x', now + 9999), (e) => e.status === 422);
+  await assert.rejects(on(st.staff[0], 'https://fcm.googleapis.com.malo.com/x', now + 9999), (e) => e.status === 422);
+  await on(st.staff[0], 'https://fcm.googleapis.com/fcm/send/admin', now + 9999);
+  await on(st.staff[1], 'https://web.push.apple.com/vencida', now - 1);
+  await on(st.staff[1], 'https://web.push.apple.com/ana', now + 9999);
+  await call(st, env, 'POST', '/api/admin/bookings', { items: [{ service_id: 1, time: '15:00', pro_id: 2 }], date: '2026-11-04', name: 'Otra Clienta' }, st.staff[0]);
+  const t = pushTake(st, env);
+  assert.deepEqual(t.jobs.map((j) => j.sub.endpoint), ['https://web.push.apple.com/ana']);
+  assert.match(t.jobs[0].data.title, /Otra Clienta/);
+  assert.equal(pushTake(st, env), null);
+  pushGone(st, ['https://web.push.apple.com/ana']);
+  assert.equal(st.push.subs.length, 1);
 });

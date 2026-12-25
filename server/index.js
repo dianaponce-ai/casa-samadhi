@@ -9,8 +9,9 @@ import crypto from 'node:crypto';
 import { config, ROOT } from './lib/config.js';
 import { state, withState, kind, init } from './lib/store.js';
 import { sendEmail } from './lib/mail.js';
+import { newPushKeys, sendPush } from './lib/push.js';
 import { createPayment, readPayment } from './integrations/mercadopago.js';
-import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor } from './core/spa-core.js';
+import { handle, applyPayment, tick, addStaff, ApiError, bookingIcs, niftyBatch, niftyDone, googleJob, googleDone, mpTokenFor, mpAcctFor, pushPending, pushTake, pushGone } from './core/spa-core.js';
 
 // ── Contraseñas y sesiones ───────────────────────────────
 export function hashPassword(pw) {
@@ -117,7 +118,7 @@ app.post('/api/webhooks/mp', async (req, res) => {
     const key = acct ? await withState((st) => mpTokenFor(st, acct), false) : '';
     if (id && !(req.body?.type && req.body.type !== 'payment') && (!acct || key)) {
       const p = await readPayment(id, key || '');
-      if (p) await withState((st) => applyPayment(st, env, p));
+      if (p) { await withState((st) => applyPayment(st, env, p)); await sendAlerts(); }
     }
   } catch (e) { console.error('Webhook MP:', e.message); }
   res.sendStatus(200);
@@ -129,7 +130,9 @@ app.post('/api/pay/confirm', async (req, res, next) => {
     const key = acct ? await withState((st) => mpTokenFor(st, acct), false) : '';
     const p = await readPayment(String(req.body?.payment_id || ''), key || '');
     if (!p || p.kind !== req.body?.kind || p.token !== req.body?.token) return res.json({ ok: false });
-    res.json(await withState((st) => applyPayment(st, env, p)));
+    const out = await withState((st) => applyPayment(st, env, p));
+    alertsSoon();
+    res.json(out);
   } catch (e) { next(e); }
 });
 
@@ -160,8 +163,9 @@ app.use('/api', async (req, res, next) => {
       // "Ver como asesora": la sesión guarda también quién de administración está mirando.
       const viewer = p?.as ? st.staff.find((u) => u.id === p.as) || { id: p.as, missing: true } : null;
       const customer = pc ? (st.customers || []).find((c) => c.id === pc.cid) : null;
-      return handle(st, env, { method: req.method, path: '/api' + req.path, query: req.query, body: req.body, staff, viewer, customer });
+      return handle(st, env, { method: req.method, path: '/api' + req.path, query: req.query, body: req.body, staff, viewer, customer, sessionExp: p?.exp });
     }, write);
+    if (write) alertsSoon();
     // En Vercel: después de responder, manda a Nifty lo que cambió y corre las tareas pendientes.
     if (config.serverless) waitUntil(maintain(write).catch((e) => console.error('Tareas:', e.message)));
     if (out.session !== undefined) setCookie(res, out.session ? sign({ uid: out.session.staff_id, ...(out.session.as ? { as: out.session.as } : {}), exp: Math.floor(Date.now() / 1000) + AGE }) : '', out.session ? AGE : 0);
@@ -207,6 +211,8 @@ function startup() {
       const made = await withState(async (st) => { if (st.staff.some((u) => u.role === 'admin')) return false; await addStaff(st, env, { email: config.adminEmail, password: config.adminPassword, name: 'Administración', role: 'admin' }); return true; });
       if (made) console.log(`Usuario del panel creado: ${config.adminEmail}`);
     }
+    // Claves de las notificaciones de turnos nuevos: se crean una vez y quedan guardadas.
+    if (!state.push?.keys) await withState((st) => { st.push = { sent: 0, subs: [], ...(st.push || {}) }; st.push.keys ||= newPushKeys(); });
     if (config.webmasterPassword && config.webmasterPassword.length >= 10 && state.staff.some((x) => x.role === 'webmaster' && !x.password_hash)) {
       await withState(async (st) => { const u = st.staff.find((x) => x.role === 'webmaster' && !x.password_hash); if (u) { u.password_hash = hashPassword(config.webmasterPassword); console.log(`Contraseña del web master cargada: ${u.email}`); } });
     }
@@ -222,6 +228,18 @@ async function sendNifty() {
   await withState((st) => niftyDone(st, env, job, res));
   return res.ok ? job.sent.length : 0;
 }
+// Alarma de turnos nuevos: notificaciones a los teléfonos del equipo (fuera del bloqueo, para no frenar las reservas).
+async function sendAlerts() {
+  try {
+    if (!(await withState((st) => pushPending(st), false))) return;
+    const t = await withState((st) => pushTake(st, env));
+    if (!t?.jobs.length) return;
+    const gone = (await Promise.all(t.jobs.map((j) => sendPush(j, t.keys)))).filter(Boolean);
+    if (gone.length) await withState((st) => pushGone(st, gone));
+  } catch (e) { console.error('Alarma de turnos:', e.message); }
+}
+/** Manda los avisos sin demorar la respuesta (en Vercel la función sigue viva hasta que terminan). */
+function alertsSoon() { const p = sendAlerts(); if (config.serverless) waitUntil(p); }
 // Reseñas de Google: se piden fuera del bloqueo, cada 12 horas como mucho.
 async function refreshGoogle(force = false) {
   const job = await withState((st) => googleJob(st, env, force), false);

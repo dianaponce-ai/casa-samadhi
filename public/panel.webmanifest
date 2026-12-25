@@ -1,0 +1,15 @@
+{
+  "name": "Casa Samadhi · Panel",
+  "short_name": "Samadhi Panel",
+  "lang": "es-AR",
+  "id": "/admin",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#4c5a3d",
+  "icons": [
+    { "src": "/media/panel-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/media/panel-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
