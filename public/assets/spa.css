@@ -145,12 +145,6 @@ header.top.scrolled:hover, header.top.scrolled:focus-within { background: color-
 .menu .nm { font-family: var(--serif); font-size: 21px; line-height: 1.2; font-weight: 560; }
 .menu .nm small { display: block; font-family: var(--sans); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--suave); font-weight: 380; margin-top: 3px; }
 .menu .pr { font-size: 15px; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
-.menu.two li { grid-template-columns: 1fr 92px 112px; }
-.menu.two .pr { text-align: right; }
-.menu.two .pr.span { grid-column: 2 / 4; }
-.menu li.hd { padding: 10px 0 8px; }
-.menu li.hd .pr { font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--suave); }
-@media (max-width: 520px) { .menu.two li { grid-template-columns: 1fr 74px 84px; gap: 6px 10px; } .menu.two li.hd .pr { letter-spacing: .08em; } .menu.two .nm { font-size: 18px; } .menu.two .pr { font-size: 14px; } }
 .menu-note { font-size: 13px; color: var(--suave); margin: 0 0 26px; }
 
 /* ── Terapias ─────────────────────────────────── */
@@ -551,7 +545,6 @@ body.solo .solo-foot { display: grid; justify-items: center; gap: 4px; text-alig
   body.solo .drawer { min-height: 100vh; }
 }
 .drawer .dhead h3:focus { outline: none; }
-.plaque .pps { display: flex; gap: 22px; }
 .plaque .pl-price.two { flex-direction: column; gap: 10px; border-radius: 28px; padding: 14px 24px 12px; }
 .plaque .pl-price.two .sep { width: 70%; height: 1px; }
 
@@ -663,9 +656,14 @@ body.lb-on { overflow: hidden; }
 .promo { display: block; position: relative; z-index: 3; background: var(--negro); color: var(--marfil); text-align: center; padding: 9px 16px; font-size: 13px; letter-spacing: .06em; line-height: 1.35; text-decoration: none; }
 .promo b { font-weight: 560; letter-spacing: .1em; color: #e6c98d; }
 .promo:hover { text-decoration: underline; text-underline-offset: 3px; }
-.ritual .meta .price small { display: block; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--suave); }
-.ritual .meta .price.tr, .menu .pr.tr, .plaque .pp.tr { color: var(--oliva); font-weight: 560; }
-.drawer .svc .p small { color: var(--oliva); }
+small.by, small.card { display: block; font-family: var(--sans); font-weight: 400; letter-spacing: 0; text-transform: none; line-height: 1.35; }
+small.by { font-size: 12px; color: var(--oliva); font-weight: 500; }
+small.card { font-size: 12px; color: var(--suave); margin-top: 3px; }
+small.card b { font-weight: 500; white-space: nowrap; }
+.ritual .meta .price { font-size: 22px; }
+.menu .pr { text-align: right; max-width: 150px; font-size: 18px; }
+.drawer .svc .p { max-width: 128px; }
+.plaque .pp.big { text-align: center; }
 .paym .off { font-style: normal; font-size: 11px; letter-spacing: .06em; white-space: nowrap; margin-left: 4px; padding: 2px 8px; border-radius: 999px; background: var(--oliva); color: var(--marfil); }
 .dfoot .sum.off { color: var(--oliva); }
 .kv dd small { font-size: 12px; color: var(--suave); }
@@ -678,5 +676,8 @@ body.lb-on { overflow: hidden; }
 .stay-n { font-family: var(--display); font-size: 60px; line-height: 1; color: var(--oliva); }
 .stay .btn { margin-top: 12px; border-radius: 999px; padding-inline: 16px; letter-spacing: .14em; }
 .stay .link-btn { padding: 8px; }
-.drawer .svc .p small { font-size: 12.5px; font-weight: 500; }
+.drawer .svc .p small.by { color: var(--oliva); font-weight: 500; }
 @media (min-width: 960px) { body.solo .promo:not([hidden]) ~ .solo-hero .solo-home { top: 54px; } }
+.plaque .pp.big small.by, .plaque .pp.big small.card { font-size: 12.5px; letter-spacing: 0; text-transform: none; font-family: var(--sans); }
+.plaque .pp.big small.by { color: var(--oliva); }
+.plaque .pp.big small.card { color: var(--suave); }
