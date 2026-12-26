@@ -51,9 +51,12 @@ async function showLogin() {
   try { const r = await fetch('/api/admin/setup-needed').then((r) => r.json()); $('#lHint').hidden = !r.needed; } catch {}
   $('#lEmail').focus();
 }
+// Ojito: muestra u oculta la contraseña.
+function showPass(on) { $('#lPass').type = on ? 'text' : 'password'; $('#lEye').setAttribute('aria-pressed', on); }
+$('#lEye').addEventListener('click', () => showPass($('#lPass').type === 'password'));
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#lErr').textContent = '';
-  try { await api('/login', { method: 'POST', body: { email: $('#lEmail').value, password: $('#lPass').value } }); $('#lPass').value = ''; boot(); } catch (err) { $('#lErr').textContent = err.message; }
+  try { await api('/login', { method: 'POST', body: { email: $('#lEmail').value, password: $('#lPass').value } }); $('#lPass').value = ''; showPass(false); boot(); } catch (err) { $('#lErr').textContent = err.message; }
 });
 $('#logout').addEventListener('click', async () => { await alarmLogout(); if (EMBED) return EMBED.exit(true); await api('/logout', { method: 'POST', body: {} }).catch(() => {}); location.href = '/'; });
 ROOT.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (a && EMBED) { e.preventDefault(); navTo(a.getAttribute('href').slice(1)); } });
