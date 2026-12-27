@@ -85,6 +85,8 @@ const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', '
 const DAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const MONTHS_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+// Ojito para ver u ocultar la contraseña (la rayita aparece cuando está visible).
+const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path class="off" d="M4 4l16 16"/></svg>';
 const ICON_X = '<svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14"/></svg>';
 
 let SITE = null;
@@ -866,7 +868,7 @@ function demoHint() {
 }
 function renderAccount() {
   const e = acc.errors;
-  const field = (k, label, type = 'text', extra = '') => `<div class="fl"><label for="a_${k}">${label}</label><input id="a_${k}" name="${k}" type="${type}" ${e[k] ? 'aria-invalid="true"' : ''} ${extra}>${e[k] ? `<span class="err">${esc(e[k])}</span>` : ''}</div>`;
+  const field = (k, label, type = 'text', extra = '') => `<div class="fl"><label for="a_${k}">${label}</label>${type === 'password' ? '<div class="pw">' : ''}<input id="a_${k}" name="${k}" type="${type}" ${e[k] ? 'aria-invalid="true"' : ''} ${extra}>${type === 'password' ? `<button type="button" class="pw-eye" data-pw-eye aria-label="Mostrar contraseña" aria-pressed="false">${EYE}</button></div>` : ''}${e[k] ? `<span class="err">${esc(e[k])}</span>` : ''}</div>`;
   let body;
   if (acc.staff) {
     body = `<div class="status"><span class="pill ok">Equipo</span><div class="big">Hola, ${esc(acc.staff.name || acc.staff.email)}</div><p>Entraste con un usuario del equipo (${esc(acc.staff.role_label)}).</p><button class="btn solid" data-open-panel>Entrar al panel</button></div>`;
@@ -1040,6 +1042,7 @@ function bind() {
     if (t.closest('[data-legal]')) { if ($('#drawer').classList.contains('on') && (bk.step === 3 || $('#gfForm'))) { readBkForm(); readGfForm(); } return openLegal(); }
     if (t.closest('[data-withdraw]')) return openWithdraw();
     if (t.closest('[data-account]')) return openAccount();
+    const eye = t.closest('[data-pw-eye]'); if (eye) { const i = eye.previousElementSibling, on = i.type === 'password'; i.type = on ? 'text' : 'password'; eye.setAttribute('aria-pressed', on); return; }
     const am = t.closest('[data-acc-mode]'); if (am) { acc.mode = am.dataset.accMode; acc.error = ''; acc.errors = {}; acc.sent = ''; return renderAccount(); }
     const du = t.closest('[data-demo-user]'); if (du) { const [em, pw] = du.dataset.demoUser.split('|'); acc.mode = 'login'; renderAccount(); $('#a_email').value = em; $('#a_password').value = pw; return; }
     if (t.closest('[data-open-panel]')) { if (window.__CASA_OPEN_ADMIN) { closeAll(); window.__CASA_OPEN_ADMIN(); } else location.href = '/admin/'; return; }

@@ -16,7 +16,7 @@
   <form id="loginForm" class="login-box" novalidate>
     <div class="brand"><span class="w">CASA SAMADHI</span><span class="s">PANEL</span></div>
     <label class="fl"><span>Email</span><input id="lEmail" type="email" autocomplete="username" required></label>
-    <label class="fl"><span>Contraseña</span><input id="lPass" type="password" autocomplete="current-password" required></label>
+    <div class="fl"><label for="lPass">Contraseña</label><div class="pw"><input id="lPass" type="password" autocomplete="current-password" required><button type="button" class="pw-eye" id="lEye" aria-label="Mostrar contraseña" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path class="off" d="M4 4l16 16"/></svg></button></div></div>
     <p class="err" id="lErr" role="alert"></p>
     <button class="btn primary" type="submit">Entrar</button>
     <a class="small muted" href="/#olvide" style="text-align:center">¿Olvidaste tu contraseña?</a>

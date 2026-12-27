@@ -110,7 +110,15 @@ td.r, th.r { text-align: right; }
 .toolbar input, .toolbar select { width: auto; min-width: 180px; }
 
 .fl { display: grid; gap: 4px; min-width: 0; }
-.fl > span { font-size: 12px; color: var(--muted); }
+.fl > span, .fl > label { font-size: 12px; color: var(--muted); }
+.pw { position: relative; }
+.pw input { padding-right: 44px; }
+.pw input::-ms-reveal { display: none; }
+.pw-eye { position: absolute; right: 0; top: 0; bottom: 0; width: 40px; display: grid; place-items: center; color: var(--muted); }
+.pw-eye:hover { color: var(--ink); }
+.pw-eye:focus-visible { outline-offset: -2px; }
+.pw-eye svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.4; }
+.pw-eye:not([aria-pressed="true"]) .off { display: none; }
 .fl .help { font-size: 11px; color: var(--muted); }
 .form { display: grid; gap: 14px; }
 .row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
