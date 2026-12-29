@@ -1256,6 +1256,15 @@ test('términos: sin razón social ni CUIT, con el correo de la casa, también e
   assert.equal((await call(st, env, 'GET', '/api/site')).terms, nuevo);
 });
 
+test('términos: los minutos que se guarda el horario son los de la configuración', async () => {
+  const st = bare(), env = makeEnv();
+  st.settings.booking.holdMinutes = 60;
+  assert.match(st.settings.content.terms, /reservado durante 30 minutos/);
+  st.meta.migrations = st.meta.migrations.filter((k) => k !== 'terminos-minutos-2026-12');
+  const { terms } = await call(st, env, 'GET', '/api/site');
+  assert.match(terms, /reservado durante 60 minutos/); assert.doesNotMatch(terms, /30 minutos/);
+});
+
 test('filtro por período: caja, agenda, turnos, resumen, ganancias, comisiones y clientas suman solo las fechas elegidas', async () => {
   const st = bare(), env = makeEnv();
   st.staff.push({ id: 1, email: 'a@a.com', name: 'A', role: 'admin', password_hash: 'x$clave' },
