@@ -200,6 +200,14 @@ const MIGRATIONS = {
     const C = st.settings.content;
     if (C?.terms) C.terms = C.terms.replace(/^Casa Samadhi · .*CUIT.*$/m, TERMS_WHO);
   },
+  'sin-descuento-transferencia-2026-12': (st) => {
+    // Se deja de ofrecer el descuento por transferencia: queda en 0 y sale de las preguntas y los términos.
+    // Los turnos ya reservados conservan el precio con el que se reservaron.
+    if (st.settings.pay) st.settings.pay.transferDiscount = 0;
+    const C = st.settings.content;
+    for (const f of C?.faq || []) if (f.a) f.a = f.a.replace(` ${FAQ_TRANSFER}`, '').replace(FAQ_TRANSFER, '');
+    if (C?.terms) C.terms = C.terms.replace(`${TERMS_TRANSFER}\n`, '').replace(TERMS_TRANSFER, '');
+  },
 };
 /** El usuario web master (sin contraseña hasta que la defina). */
 function addWebmaster(st, at) {
