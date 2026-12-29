@@ -273,6 +273,42 @@ const iso = (env) => new Date(env.now()).toISOString();
 const digits = (s) => String(s || '').replace(/\D/g, '');
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '').trim());
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+
+// ── Período de fechas (el filtro del panel) ──────────────
+// Todas las secciones reciben from y to (AAAA-MM-DD, incluidos los dos). month=AAAA-MM sigue andando: es el mes entero.
+const isDay = (s) => isDate(s) && Number.isFinite(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;
+const monthRange = (m) => { const [y, mm] = m.split('-').map(Number); return { from: `${m}-01`, to: dayKey(new Date(Date.UTC(y, mm, 0))) }; };
+const spanDays = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
+/** Período con las dos puntas. Con una sola fecha es ese día; sin fechas, `def`. */
+function rangeOf(q, def) {
+  let from = isDay(q.from) ? q.from : '', to = isDay(q.to) ? q.to : '';
+  if (!from && !to) {
+    if (isDay(q.date)) return { from: q.date, to: q.date };
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(q.month || '') ? monthRange(q.month) : def;
+  }
+  from = from || to; to = to || from;
+  if (from > to) [from, to] = [to, from];
+  if (spanDays(from, to) > 1100) fail(422, 'Elegí un período de hasta 3 años.');
+  return { from, to };
+}
+/** Filtro para listas, con puntas opcionales: sin from ni to entra todo. */
+function inRange(q) {
+  let from = isDay(q.from) ? q.from : '', to = isDay(q.to) ? q.to : '';
+  if (from && to && from > to) [from, to] = [to, from];
+  return (day) => (!from || day >= from) && (!to || day <= to);
+}
+const hasRange = (q) => isDay(q.from) || isDay(q.to);
+const thisMonth = (env) => monthRange(dayKey(localNow(env)).slice(0, 7));
+/** Meses que toca un período, cada uno recortado a sus días dentro del período. */
+function monthsIn({ from, to }) {
+  const out = [];
+  for (let k = from.slice(0, 7); k <= to.slice(0, 7);) {
+    const m = monthRange(k), a = from > m.from ? from : m.from, b = to < m.to ? to : m.to;
+    out.push({ month: k, from: a, to: b, share: spanDays(a, b) / spanDays(m.from, m.to) });
+    k = addDays(m.to, 1).slice(0, 7);
+  }
+  return out;
+}
 const isTime = (s) => /^\d{2}:\d{2}$/.test(String(s || ''));
 const clean = (s, n = 200) => String(s ?? '').trim().slice(0, n);
 const fmtMoney = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR');
@@ -947,20 +983,27 @@ function complete(st, b) {
   if (b.pro_id && b.commission_percent == null) b.commission_percent = payOf(st.staff.find((u) => u.id === b.pro_id)).percent || 0;
 }
 /** Liquidación de una asesora en un mes ('AAAA-MM'): lo realizado, lo que viene y el total a cobrar. */
-export function commissionReport(st, env, proId, month) {
+/** Básico de una asesora en un período: el mes entero, o la parte proporcional a los días. Desde el mes en que se sumó. */
+function basePay(p, months) {
+  const pay = payOf(p);
+  if (pay.type !== 'basico_comision') return 0;
+  return Math.round(months.reduce((a, m) => a + (!p.created_at || p.created_at.slice(0, 7) <= m.month ? (Number(pay.base) || 0) * m.share : 0), 0));
+}
+/** Turnos y comisiones de una asesora en un período ({ from, to }; un mes "AAAA-MM" también sirve). */
+export function commissionReport(st, env, proId, period) {
   const p = st.staff.find((u) => u.id === proId && u.role === 'pro');
   if (!p) fail(404, 'No encontramos a esa asesora.');
-  const m = /^\d{4}-\d{2}$/.test(month || '') ? month : dayKey(localNow(env)).slice(0, 7);
-  const pay = payOf(p);
-  const rows = st.bookings.filter((b) => b.pro_id === p.id && b.start.slice(0, 7) === m && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start))
+  const { from, to } = period?.from ? period : rangeOf({ month: period }, thisMonth(env));
+  const pay = payOf(p), inside = inRange({ from, to });
+  const rows = st.bookings.filter((b) => b.pro_id === p.id && inside(b.start.slice(0, 10)) && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start))
     .map((b) => {
       const counts = b.status === 'completed' ? 'earned' : ACTIVE.includes(b.status) ? 'upcoming' : 'none';
       return { id: b.id, code: b.code, start: b.start, service_name: b.service_name, client: b.name, price: b.price, status: b.status, status_label: BOOKING_STATUS[b.status], percent: percentOf(st, b), commission: counts === 'none' ? 0 : commissionOf(st, b), counts };
     });
   const earned = rows.filter((r) => r.counts === 'earned').reduce((a, r) => a + r.commission, 0);
   const upcoming = rows.filter((r) => r.counts === 'upcoming').reduce((a, r) => a + r.commission, 0);
-  const base = pay.type === 'basico_comision' ? Number(pay.base) || 0 : 0;
-  return { month: m, pro: { id: p.id, name: p.name }, pay: { ...pay, label: PAY_TYPES[pay.type] }, rows, done: rows.filter((r) => r.counts === 'earned').length, next: rows.filter((r) => r.counts === 'upcoming').length,
+  const months = monthsIn({ from, to }), base = basePay(p, months);
+  return { from, to, base_partial: base > 0 && months.some((m) => m.share < 1), pro: { id: p.id, name: p.name }, pay: { ...pay, label: PAY_TYPES[pay.type] }, rows, done: rows.filter((r) => r.counts === 'earned').length, next: rows.filter((r) => r.counts === 'upcoming').length,
     sales: rows.filter((r) => r.counts === 'earned').reduce((a, r) => a + r.price, 0), earned, upcoming, base, total: base + earned, projected: base + earned + upcoming };
 }
 
@@ -992,10 +1035,16 @@ async function setProPhoto(env, p, image) {
   return p.photo;
 }
 /** Todo lo de una asesora para "Mi perfil": sus datos, servicios, forma de pago, cuentas y el mes. */
-function myProfile(st, env, p, month) {
+/** Totales de una lista de turnos, para el filtro por período. Los cancelados y los que no vinieron no suman plata. */
+function bookingsSummary(st, list) {
+  const ok = list.filter((b) => !['cancelled', 'no_show', 'expired'].includes(b.status));
+  return { total: list.length, active: ok.length, completed: list.filter((b) => b.status === 'completed').length, cancelled: list.length - ok.length,
+    price: sum(ok, 'price'), deposits: sum(ok, 'deposit_paid'), commission: ok.reduce((a, b) => a + commissionOf(st, b), 0) };
+}
+function myProfile(st, env, p, period) {
   const svcs = (p.services || []).map((id) => st.services.find((s) => s.id === id)).filter(Boolean)
     .map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, duration: s.duration, price: s.price }));
-  return { pro: proView(st, p), services: svcs, report: commissionReport(st, env, p.id, month),
+  return { pro: proView(st, p), services: svcs, report: commissionReport(st, env, p.id, period),
     next: st.bookings.filter((b) => b.pro_id === p.id && ACTIVE.includes(b.status) && b.start >= msToLocal(env.now())).length };
 }
 /** Lo que impide borrar a una asesora: turnos por venir y turnos realizados (con comisión). */
@@ -1071,25 +1120,31 @@ const adminBookingFull = (st, b) => ({ ...adminBooking(b), payee_label: payeeLab
 const proBooking = (st, b) => ({ id: b.id, code: b.code, start: b.start, duration: b.duration, service_name: b.service_name, resource: b.resource, status: b.status, status_label: BOOKING_STATUS[b.status],
   name: b.name, phone: b.phone, notes: b.notes, price: b.price, commission: commissionOf(st, b), percent: percentOf(st, b), history: b.history, pro_id: b.pro_id, pro_name: b.pro_name });
 
-function dashboard(st, env) {
-  const now = env.now();
+function dashboard(st, env, q = {}) {
   const today = dayKey(localNow(env));
   const in7 = addDays(today, 7);
   const active = (b) => ['confirmed', 'attention', 'pending_payment', 'completed'].includes(b.status);
-  const monthAgo = new Date(now - 30 * 864e5).toISOString();
+  const { from, to } = rangeOf(q, { from: addDays(today, -29), to: today }), inside = inRange({ from, to });
   const todays = st.bookings.filter((b) => b.start.startsWith(today) && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start));
+  const inPeriod = st.bookings.filter((b) => b.status !== 'expired' && inside(b.start.slice(0, 10)));
+  const money = totals(cashMoves(st, from, to));
   return {
     today, todays: todays.map(adminBooking),
     week: st.bookings.filter((b) => b.start.slice(0, 10) >= today && b.start.slice(0, 10) < in7 && active(b)).length,
     attention: st.bookings.filter((b) => b.status === 'attention' || (b.status === 'cancelled' && b.refund_pending)).map(adminBooking),
     transfers: st.bookings.filter((b) => b.status === 'pending_transfer' && (!b.group || groupOf(st, b)[0].id === b.id)).map((b) => { const g = groupView(st, b); return { ...adminBooking(b), service_name: g.service_name, deposit_due: g.deposit_due }; }),
     pending: st.bookings.filter((b) => b.status === 'pending_payment').length,
-    deposits30: st.bookings.filter((b) => b.created_at >= monthAgo && b.deposit_paid).reduce((a, b) => a + b.deposit_paid, 0),
-    bookings30: st.bookings.filter((b) => b.created_at >= monthAgo && active(b)).length,
-    gifts30: st.giftcards.filter((g) => g.paid_at && g.paid_at >= monthAgo).reduce((a, g) => a + g.amount, 0),
+    period: {
+      from, to,
+      bookings: inPeriod.filter(active).length, completed: inPeriod.filter((b) => b.status === 'completed').length, cancelled: inPeriod.filter((b) => ['cancelled', 'no_show'].includes(b.status)).length,
+      reserved: st.bookings.filter((b) => inside(localDay(b.created_at)) && active(b)).length,
+      income: money.income, expenses: money.expenses,
+      deposits: st.bookings.filter((b) => b.deposit_paid && inside(localDay(b.deposit_at || b.created_at))).reduce((a, b) => a + b.deposit_paid, 0),
+      gifts: st.giftcards.filter((g) => g.paid_at && inside(localDay(g.paid_at))).reduce((a, g) => a + g.amount, 0),
+      top: Object.entries(inPeriod.filter(active).reduce((m, b) => ((m[b.service_name] = (m[b.service_name] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 6),
+    },
     giftBalance: st.giftcards.filter((g) => g.status === 'active').reduce((a, g) => a + g.balance, 0),
     giftActive: st.giftcards.filter((g) => g.status === 'active').length,
-    top: Object.entries(st.bookings.filter((b) => b.created_at >= monthAgo && active(b)).reduce((m, b) => ((m[b.service_name] = (m[b.service_name] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 6),
     mp_missing: !env.mock && mpOn(st.settings.pay) && !anyProMp(st),
   };
 }
@@ -1097,11 +1152,12 @@ function dashboard(st, env) {
 // Cada clienta se identifica por su email (o por su celular si reservó sin email).
 const clientKey = (b) => (b.email ? String(b.email).toLowerCase() : 'tel:' + digits(b.phone));
 const CRM_TAGS = ['VIP', 'Frecuente', 'Nueva', 'Cumpleaños', 'Regalo', 'Sensible', 'Embarazada', 'No contactar'];
-function clientRows(st, env) {
+/** Una fila por clienta. `only` deja contar una parte de los turnos (por ejemplo, los de un período). */
+function clientRows(st, env, only = null) {
   const map = new Map();
   const nowKey = msToLocal(env.now());
   for (const b of [...st.bookings].sort((a, b) => a.start.localeCompare(b.start))) {
-    if (b.status === 'expired') continue;
+    if (b.status === 'expired' || (only && !only(b))) continue;
     const k = clientKey(b);
     if (k === 'tel:') continue;
     const c = map.get(k) || { key: k, email: b.email || '', name: b.name, phone: b.phone, visits: 0, upcoming: 0, cancelled: 0, noShows: 0, spent: 0, services: {}, first: '', last: '', lastService: '', next: '', nextService: '', bookings: 0 };
@@ -1126,7 +1182,7 @@ function clientRows(st, env) {
       birthday: crm.birthday || acc?.birthday || '', address: crm.address || acc?.address || '', photos: (crm.photos || []).length, hasNotes: !!crm.notes, manual: !!crm.manual };
   });
 }
-function clients(st, env, q = {}) {
+function clients(st, env, q = {}, mine = null) {
   let list = clientRows(st, env);
   if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((c) => (c.name + ' ' + c.email + ' ' + c.phone + ' ' + c.address + ' ' + c.tags.join(' ')).toLowerCase().includes(t)); }
   if (q.tag) list = list.filter((c) => c.tags.includes(q.tag));
@@ -1135,10 +1191,17 @@ function clients(st, env, q = {}) {
   if (q.segment === 'birthday') { const m = nowKey.slice(5, 7); list = list.filter((c) => c.birthday && c.birthday.slice(5, 7) === m); }
   if (q.segment === 'new') list = list.filter((c) => c.visits <= 1);
   if (q.segment === 'loyal') list = list.filter((c) => c.visits >= 3);
+  // Con un período: las que tienen turnos esos días, con sus visitas y su gasto de esos días.
+  const period = hasRange(q), inside = inRange(q);
+  if (period) {
+    const rows = new Map(clientRows(st, env, (b) => inside(b.start.slice(0, 10)) && (!mine || mine(b)) && !['cancelled', 'no_show'].includes(b.status)).filter((c) => c.bookings).map((c) => [c.key, c]));
+    list = list.filter((c) => rows.has(c.key)).map((c) => { const p = rows.get(c.key); return { ...c, visits: p.visits, spent: p.spent, top: p.top, last: p.last, next: p.next, isNew: !!c.first && inside(c.first.slice(0, 10)) }; });
+  }
   const sorts = { last: (a, b) => (b.last || b.next).localeCompare(a.last || a.next), spent: (a, b) => b.spent - a.spent, visits: (a, b) => b.visits - a.visits, name: (a, b) => a.name.localeCompare(b.name) };
   list.sort(sorts[q.sort] || sorts.last);
   const all = clientRows(st, env);
   return { clients: list.slice(0, 500), total: all.length, tags: CRM_TAGS,
+    period: period ? { clients: list.length, visits: sum(list, 'visits'), spent: sum(list, 'spent'), news: list.filter((c) => c.isNew).length } : null,
     summary: { total: all.length, withAccount: all.filter((c) => c.account).length, returning: all.filter((c) => c.visits >= 2).length, inactive: all.filter((c) => c.last && !c.next && c.last.slice(0, 10) < addDays(nowKey, -60)).length, spent: all.reduce((a, c) => a + c.spent, 0) } };
 }
 function clientDetail(st, env, key) {
@@ -1233,37 +1296,55 @@ function openingFor(st, date) {
   const prev = cashOf(st).closings.filter((c) => c.date < date && !c.reopened_at).sort((a, b) => b.date.localeCompare(a.date))[0];
   return prev ? prev.leaves : 0;
 }
-/** Lo que entró solo (sin pasar por la caja del local): señas y gift cards pagadas online ese día. */
-function onlineIncome(st, date) {
+/** Lo que entró solo (sin pasar por la caja del local): señas y gift cards pagadas online en esos días. */
+function onlineIncome(st, from, to = from) {
   const out = [];
   for (const b of st.bookings) {
     if (!b.deposit_paid || !['mp', 'transfer'].includes(b.pay_method)) continue;
-    if (localDay(b.deposit_at || b.created_at) !== date) continue;
-    out.push({ id: 'b' + b.id, type: 'in', auto: true, at: b.deposit_at || b.created_at, amount: b.deposit_paid, method: b.pay_method === 'mp' ? 'mercadopago' : 'transferencia', concept: `Seña ${b.code} · ${b.service_name} · ${b.name}`, booking_id: b.id });
+    const date = localDay(b.deposit_at || b.created_at);
+    if (date < from || date > to) continue;
+    out.push({ id: 'b' + b.id, date, type: 'in', auto: true, at: b.deposit_at || b.created_at, amount: b.deposit_paid, method: b.pay_method === 'mp' ? 'mercadopago' : 'transferencia', concept: `Seña ${b.code} · ${b.service_name} · ${b.name}`, booking_id: b.id });
   }
   for (const g of st.giftcards) {
-    if (!g.paid_at || !g.payment_id || localDay(g.paid_at) !== date) continue;
-    out.push({ id: 'g' + g.id, type: 'in', auto: true, at: g.paid_at, amount: g.amount, method: 'mercadopago', concept: `Gift card ${g.code} · ${g.buyer_name}` });
+    const date = g.paid_at && g.payment_id ? localDay(g.paid_at) : '';
+    if (!date || date < from || date > to) continue;
+    out.push({ id: 'g' + g.id, date, type: 'in', auto: true, at: g.paid_at, amount: g.amount, method: 'mercadopago', concept: `Gift card ${g.code} · ${g.buyer_name}` });
   }
   return out;
 }
 const restOf = (b) => Math.max(0, (Number(b.price) || 0) - (b.deposit_paid || 0) - (b.gift_applied || 0));
 const collectedOf = (st, b) => cashOf(st).moves.filter((m) => m.booking_id === b.id && m.type === 'in').reduce((a, m) => a + m.amount, 0);
-export function cashDay(st, env, date) {
-  const moves = cashOf(st).moves.filter((m) => m.date === date).sort((a, b) => a.at.localeCompare(b.at));
-  const all = [...onlineIncome(st, date), ...moves].sort((a, b) => a.at.localeCompare(b.at));
+/** Todos los movimientos de un período, online y de la caja, del más viejo al más nuevo. */
+const cashMoves = (st, from, to = from) => [...onlineIncome(st, from, to), ...cashOf(st).moves.filter((m) => m.date >= from && m.date <= to)]
+  .sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
+function totals(moves) {
   const byMethod = Object.fromEntries(Object.keys(CASH_METHODS).map((k) => [k, { in: 0, out: 0 }]));
   let income = 0, expenses = 0;
-  for (const m of all) { (byMethod[m.method] ||= { in: 0, out: 0 })[m.type] += m.amount; if (m.type === 'in') income += m.amount; else expenses += m.amount; }
+  for (const m of moves) { (byMethod[m.method] ||= { in: 0, out: 0 })[m.type] += m.amount; if (m.type === 'in') income += m.amount; else expenses += m.amount; }
+  return { byMethod, income, expenses, net: income - expenses };
+}
+const moveView = (m) => ({ ...m, method_label: CASH_METHODS[m.method] || m.method });
+/** Turnos de esos días con saldo por cobrar en la casa. */
+const pendingOf = (st, from, to = from) => st.bookings.filter((b) => { const d = b.start.slice(0, 10); return d >= from && d <= to && ['confirmed', 'completed', 'attention'].includes(b.status) && restOf(b) > collectedOf(st, b); })
+  .sort((a, b) => a.start.localeCompare(b.start)).map((b) => ({ id: b.id, code: b.code, date: b.start.slice(0, 10), time: b.start.slice(11), name: b.name, service_name: b.service_name, pro_name: b.pro_name || '', status: b.status, rest: restOf(b) - collectedOf(st, b) }));
+export function cashDay(st, env, date) {
+  const all = cashMoves(st, date), t = totals(all);
   const opening = openingFor(st, date);
-  const cashIn = byMethod.efectivo.in, cashOut = byMethod.efectivo.out;
-  // Turnos del día con saldo por cobrar en la casa.
-  const pending = st.bookings.filter((b) => b.start.startsWith(date) && ['confirmed', 'completed', 'attention'].includes(b.status) && restOf(b) > collectedOf(st, b))
-    .sort((a, b) => a.start.localeCompare(b.start)).map((b) => ({ id: b.id, code: b.code, time: b.start.slice(11), name: b.name, service_name: b.service_name, pro_name: b.pro_name || '', status: b.status, rest: restOf(b) - collectedOf(st, b) }));
-  const c = closingOf(st, date);
-  return { date, methods: CASH_METHODS, moves: all.map((m) => ({ ...m, method_label: CASH_METHODS[m.method] || m.method })), byMethod, income, expenses, net: income - expenses,
-    cash: { opening, in: cashIn, out: cashOut, expected: opening + cashIn - cashOut }, pending, closing: c || null,
+  const cashIn = t.byMethod.efectivo.in, cashOut = t.byMethod.efectivo.out;
+  return { date, methods: CASH_METHODS, moves: all.map(moveView), ...t,
+    cash: { opening, in: cashIn, out: cashOut, expected: opening + cashIn - cashOut }, pending: pendingOf(st, date), closing: closingOf(st, date) || null,
     history: cashOf(st).closings.filter((x) => !x.reopened_at).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10) };
+}
+/** Facturación de varios días juntos: totales, por medio de pago y por día (por mes si son más de 62 días). */
+export function cashRange(st, env, { from, to }) {
+  const all = cashMoves(st, from, to), by = spanDays(from, to) > 62 ? 'month' : 'day';
+  const groups = by === 'month' ? monthsIn({ from, to }).map((m) => ({ from: m.from, to: m.to }))
+    : Array.from({ length: spanDays(from, to) }, (_, i) => ({ from: addDays(from, i), to: addDays(from, i) }));
+  const keyOf = (d) => (by === 'month' ? d.slice(0, 7) : d), moves = new Map();
+  for (const m of all) { const k = keyOf(m.date); if (!moves.has(k)) moves.set(k, []); moves.get(k).push(m); }
+  const MAX = 300;
+  return { from, to, methods: CASH_METHODS, ...totals(all), moves: all.slice(-MAX).reverse().map(moveView), moves_in: all.filter((m) => m.type === 'in').length, moves_out: all.filter((m) => m.type === 'out').length,
+    by, series: groups.map((g) => { const t = totals(moves.get(keyOf(g.from)) || []); return { ...g, income: t.income, expenses: t.expenses, net: t.net, closed: by === 'day' && !!closingOf(st, g.from) }; }).reverse(), pending: pendingOf(st, from, to) };
 }
 /** Facturación de los últimos días (para la tabla de la caja). */
 function billing(st, env, until, days = 14) {
@@ -1274,7 +1355,10 @@ function billing(st, env, until, days = 14) {
 async function cashRoute(st, env, method, A, q, body, staff) {
   const who = staff.name || staff.email;
   const today = dayKey(localNow(env));
-  if (method === 'GET' && !A[1]) { const date = isDate(q.date) ? q.date : today; return { ...cashDay(st, env, date), billing: billing(st, env, date), today }; }
+  if (method === 'GET' && !A[1]) {
+    const { from, to } = rangeOf(q, { from: today, to: today });
+    return from === to ? { ...cashDay(st, env, from), billing: billing(st, env, from), today } : { ...cashRange(st, env, { from, to }), today };
+  }
   if (method === 'POST' && A[1] === 'moves') {
     const date = isDate(body.date) ? body.date : today;
     if (closingOf(st, date)) fail(409, 'La caja de ese día ya está cerrada. Si hace falta, pedile a administración que la reabra.');
@@ -1330,35 +1414,33 @@ async function cashRoute(st, env, method, A, q, body, staff) {
 // ── Ganancias y pérdidas (mes a mes) ─────────────────────
 // Ingresos: señas cobradas online, gift cards vendidas en la web y todo lo que entró por la caja.
 // Egresos: lo que salió por la caja. Comisiones: de los turnos realizados (más el básico de quien lo tenga).
-const monthOf = (isoStr) => localDay(isoStr).slice(0, 7);
-export function profitAndLoss(st, env, months = 12) {
+/** Los últimos `months` meses o, con `period`, los meses que toca ese período (cada uno solo con sus días dentro del período). */
+export function profitAndLoss(st, env, months = 12, period = null) {
   const now = dayKey(localNow(env)).slice(0, 7);
-  const keys = [];
-  for (let i = months - 1; i >= 0; i--) { const [y, m] = now.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 - i, 1)); keys.push(d.toISOString().slice(0, 7)); }
+  const [y, m] = now.split('-').map(Number);
+  const range = period || { from: `${dayKey(new Date(Date.UTC(y, m - months, 1))).slice(0, 7)}-01`, to: monthRange(now).to };
+  const parts = monthsIn(range), inside = inRange(range);
+  const keys = parts.map((p) => p.month);
   const rows = Object.fromEntries(keys.map((k) => [k, { month: k, bookings: 0, booked: 0, cancelled: 0, clients: new Set(), turnover: 0, income: 0, expenses: 0, commissions: 0 }]));
   for (const b of st.bookings) {
-    const r = rows[b.start.slice(0, 7)];
-    if (r) {
+    if (inside(b.start.slice(0, 10))) {
+      const r = rows[b.start.slice(0, 7)];
       if (b.status === 'completed') { r.bookings++; r.turnover += Number(b.price) || 0; r.clients.add(clientKey(b)); r.commissions += commissionOf(st, b); }
       else if (ACTIVE.includes(b.status)) r.booked++;
       else if (['cancelled', 'no_show'].includes(b.status)) r.cancelled++;
     }
-    if (b.deposit_paid && ['mp', 'transfer'].includes(b.pay_method)) { const d = rows[monthOf(b.deposit_at || b.created_at)]; if (d) d.income += b.deposit_paid; }
+    if (b.deposit_paid && ['mp', 'transfer'].includes(b.pay_method)) { const d = localDay(b.deposit_at || b.created_at); if (inside(d)) rows[d.slice(0, 7)].income += b.deposit_paid; }
   }
-  for (const g of st.giftcards) { if (g.paid_at && g.payment_id) { const d = rows[monthOf(g.paid_at)]; if (d) d.income += g.amount; } }
-  for (const m of cashOf(st).moves) { const d = rows[m.date.slice(0, 7)]; if (d) d[m.type === 'in' ? 'income' : 'expenses'] += m.amount; }
-  // Básico mensual de las asesoras que lo tienen (desde el mes en que se sumaron).
-  for (const p of prosAll(st)) {
-    const pay = payOf(p);
-    if (pay.type !== 'basico_comision' || !pay.base || p.active === false) continue;
-    for (const k of keys) if (!p.created_at || p.created_at.slice(0, 7) <= k) rows[k].commissions += pay.base;
-  }
-  const list = keys.map((k) => { const r = rows[k]; return { ...r, clients: r.clients.size, result: r.income - r.expenses - r.commissions }; });
-  const total = list.reduce((a, r) => ({ bookings: a.bookings + r.bookings, turnover: a.turnover + r.turnover, income: a.income + r.income, expenses: a.expenses + r.expenses, commissions: a.commissions + r.commissions, result: a.result + r.result }),
-    { bookings: 0, turnover: 0, income: 0, expenses: 0, commissions: 0, result: 0 });
+  for (const g of st.giftcards) { if (g.paid_at && g.payment_id) { const d = localDay(g.paid_at); if (inside(d)) rows[d.slice(0, 7)].income += g.amount; } }
+  for (const m of cashOf(st).moves) if (inside(m.date)) { const d = rows[m.date.slice(0, 7)]; d[m.type === 'in' ? 'income' : 'expenses'] += m.amount; }
+  // Básico de las asesoras que lo tienen (proporcional a los días si el mes no entra entero).
+  for (const p of prosAll(st)) if (p.active !== false) for (const part of parts) rows[part.month].commissions += basePay(p, [part]);
+  const list = keys.map((k) => { const r = rows[k]; return { ...r, from: parts.find((p) => p.month === k).from, to: parts.find((p) => p.month === k).to, clients: r.clients.size, result: r.income - r.expenses - r.commissions }; });
+  const total = list.reduce((a, r) => ({ bookings: a.bookings + r.bookings, booked: a.booked + r.booked, turnover: a.turnover + r.turnover, income: a.income + r.income, expenses: a.expenses + r.expenses, commissions: a.commissions + r.commissions, result: a.result + r.result }),
+    { bookings: 0, booked: 0, turnover: 0, income: 0, expenses: 0, commissions: 0, result: 0 });
   // Clientas distintas en todo el período (no la suma de cada mes).
-  total.clients = new Set(st.bookings.filter((b) => b.status === 'completed' && keys.includes(b.start.slice(0, 7))).map(clientKey)).size;
-  return { months: list.reverse(), total, current: now };
+  total.clients = new Set(st.bookings.filter((b) => b.status === 'completed' && inside(b.start.slice(0, 10))).map(clientKey)).size;
+  return { ...range, months: list.reverse(), total, current: now, partial: parts.some((p) => p.share < 1) };
 }
 
 // ── Origen de la reserva ─────────────────────────────────
@@ -1404,8 +1486,9 @@ export async function saveVisit(env, body) {
 async function funnelReport(st, env, q) {
   const days = [7, 30, 90].includes(Number(q.days)) ? Number(q.days) : 30;
   const canal = ['Meta', 'Google', 'Otro'].includes(q.canal) ? q.canal : '';
-  const from = addDays(dayKey(localNow(env)), 1 - days);
-  const rows = (env.visits ? await env.visits.list(from) : []).filter((v) => !canal || v.canal === canal);
+  const today = dayKey(localNow(env));
+  const { from, to } = rangeOf(q, { from: addDays(today, 1 - days), to: today }), inside = inRange({ from, to });
+  const rows = (env.visits ? await env.visits.list(from) : []).filter((v) => v.day <= to && (!canal || v.canal === canal));
   const paid = new Set(st.bookings.filter((b) => b.visit && (['confirmed', 'completed', 'no_show', 'attention'].includes(b.status) || b.deposit_paid > 0)).map((b) => b.visit));
   const done = (v) => paid.has(v.id);
   const count = (list, fn) => list.reduce((a, v) => a + (fn(v) ? 1 : 0), 0);
@@ -1416,11 +1499,11 @@ async function funnelReport(st, env, q) {
   // Reservas web que vencieron sin seña: salen de los turnos, así que cuentan también las de antes de medir los pasos.
   const seen = new Set();
   const unpaid = st.bookings.filter((b) => {
-    if (b.status !== 'expired' || b.source !== 'web' || msToLocal(Date.parse(b.created_at)).slice(0, 10) < from || (canal && (b.attr?.canal || 'Otro') !== canal)) return false;
+    if (b.status !== 'expired' || b.source !== 'web' || !inside(localDay(b.created_at)) || (canal && (b.attr?.canal || 'Otro') !== canal)) return false;
     const k = b.group || b.code; if (seen.has(k)) return false; seen.add(k); return true;
   }).sort((a, b) => b.created_at.localeCompare(a.created_at));
   return {
-    days, canal, from, total: rows.length,
+    canal, from, to, total: rows.length,
     steps: [...VISIT_STEPS.map((s) => ({ label: s.label, n: count(rows, (v) => v.paso >= s.n || done(v)), left: s.left, stayed: count(open, (v) => v.paso === s.n) })), { label: 'Turno confirmado', n: count(rows, done), left: '', stayed: 0 }],
     wanted: count(open, (v) => v.paso >= 4), blocked: count(open, (v) => v.motivo), reasons, whatsapp: count(open, (v) => v.whatsapp),
     campaigns: [...camps].map(([k, l]) => { const [c, name] = JSON.parse(k); return { canal: c, name, visits: l.length, searched: count(l, (v) => v.paso >= 4 || done(v)), tried: count(l, (v) => v.paso >= 6 || done(v)), blocked: count(l, (v) => v.motivo && !done(v)), booked: count(l, (v) => v.paso >= 7 || done(v)), confirmed: count(l, done) }; }).sort((a, b) => b.visits - a.visits).slice(0, 30),
@@ -1783,13 +1866,13 @@ export async function handle(st, env, req) {
   if (A[0] === 'me' && (A[1] === 'profile' || A[1] === 'photo')) {
     const p = st.staff.find((u) => u.id === staff.id && u.role === 'pro');
     if (!p) fail(404, 'Tu usuario no es de una asesora.');
-    const month = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : dayKey(localNow(env)).slice(0, 7);
-    if (method === 'GET' && A[1] === 'profile') return ok(myProfile(st, env, p, month));
+    const period = rangeOf(q, thisMonth(env));
+    if (method === 'GET' && A[1] === 'profile') return ok(myProfile(st, env, p, period));
     if (A[1] === 'photo' && (method === 'POST' || method === 'DELETE')) {
       if (method === 'POST' && !body.image) fail(422, 'Elegí una foto.');
       await setProPhoto(env, p, method === 'POST' ? body.image : '');
       audit(st, env, p, method === 'POST' ? 'Cambió su foto de perfil' : 'Quitó su foto de perfil');
-      return ok({ ...myProfile(st, env, p, month), me: staffView(p) });
+      return ok({ ...myProfile(st, env, p, period), me: staffView(p) });
     }
   }
   // Alarma de turnos nuevos: lo que entró desde el último aviso y los teléfonos que avisan con el panel cerrado.
@@ -1798,13 +1881,13 @@ export async function handle(st, env, req) {
   // (salvo la que también es administradora: esa ve todo).
   if (staff.role === 'pro' && !staff.is_admin) return ok(await proRoute(st, env, method, A, q, body, staff));
   const who = staff.name || staff.email;
-  if (method === 'GET' && A[0] === 'dashboard') return ok(dashboard(st, env));
+  if (method === 'GET' && A[0] === 'dashboard') return ok(dashboard(st, env, q));
 
   if (A[0] === 'agenda' && method === 'GET') {
-    const date = isDate(q.date) ? q.date : dayKey(localNow(env));
-    return ok({ date, resources: st.settings.resources, hours: st.settings.hours[weekday(date)] || [],
-      bookings: st.bookings.filter((b) => b.start.startsWith(date) && b.status !== 'expired' && (!Number(q.pro) || b.pro_id === Number(q.pro))).sort((a, b) => a.start.localeCompare(b.start)).map(adminBooking),
-      blocks: st.blocks.filter((k) => k.date === date), pros: prosAll(st).filter((p) => p.active !== false).map((p) => ({ id: p.id, name: p.name, color: p.color || '' })) });
+    const today = dayKey(localNow(env)), { from, to } = rangeOf(q, { from: today, to: today }), inside = inRange({ from, to });
+    return ok({ date: from, from, to, resources: st.settings.resources, hours: st.settings.hours[weekday(from)] || [],
+      bookings: st.bookings.filter((b) => inside(b.start.slice(0, 10)) && b.status !== 'expired' && (!Number(q.pro) || b.pro_id === Number(q.pro))).sort((a, b) => a.start.localeCompare(b.start)).map(adminBooking),
+      blocks: st.blocks.filter((k) => inside(k.date)), pros: prosAll(st).filter((p) => p.active !== false).map((p) => ({ id: p.id, name: p.name, color: p.color || '' })) });
   }
   if (A[0] === 'slots' && method === 'GET') {
     const s = st.services.find((x) => x.id === Number(q.service));
@@ -1815,11 +1898,11 @@ export async function handle(st, env, req) {
     if (method === 'GET' && !A[1]) {
       let list = st.bookings.filter((b) => b.status !== 'expired' || q.status === 'expired');
       if (q.status) list = list.filter((b) => b.status === q.status);
-      if (isDate(q.from)) list = list.filter((b) => b.start >= q.from);
-      if (isDate(q.to)) list = list.filter((b) => b.start.slice(0, 10) <= q.to);
+      const inside = inRange(q);
+      list = list.filter((b) => inside(b.start.slice(0, 10)));
       if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((b) => `${b.code} ${b.name} ${b.email} ${b.phone} ${b.service_name} ${b.pro_name || ''}`.toLowerCase().includes(t)); }
       if (Number(q.pro)) list = list.filter((b) => b.pro_id === Number(q.pro));
-      return ok({ bookings: list.sort((a, b) => (q.order === 'asc' ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start))).slice(0, 400).map(adminBooking) });
+      return ok({ summary: bookingsSummary(st, list), bookings: list.sort((a, b) => (q.order === 'asc' ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start))).slice(0, 400).map(adminBooking) });
     }
     if (method === 'POST' && !A[1]) {
       const made = await panelBookings(st, env, staff, body);
@@ -1899,7 +1982,7 @@ export async function handle(st, env, req) {
   if (A[0] === 'nifty') return ok(await niftyRoute(st, env, method, A, body, staff));
   if (A[0] === 'google') return ok(await googleRoute(st, env, method, A, body, staff));
   if (A[0] === 'embudo' && method === 'GET') { needAdmin(staff); return ok(await funnelReport(st, env, q)); }
-  if (A[0] === 'pnl' && method === 'GET') { needAdmin(staff); return ok(profitAndLoss(st, env, Math.min(36, Math.max(1, Number(q.months) || 12)))); }
+  if (A[0] === 'pnl' && method === 'GET') { needAdmin(staff); return ok(profitAndLoss(st, env, Math.min(36, Math.max(1, Number(q.months) || 12)), rangeOf(q, null))); }
   if (A[0] === 'clients' && method === 'POST' && !A[1]) { const r = createClient(st, env, body, staff); audit(st, env, staff, `Cargó a la clienta ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'POST') { const r = await addClientPhoto(st, env, body, staff); audit(st, env, staff, `Sumó fotos de antes y después a ${r.client.name}`); return ok(r); }
   if (A[0] === 'clients' && A[1] === 'photos' && method === 'DELETE') { const r = await removeClientPhoto(st, env, body); audit(st, env, staff, `Borró una foto de ${r.client.name}`); return ok(r); }
@@ -2002,7 +2085,10 @@ export async function handle(st, env, req) {
       let list = [...st.giftcards];
       if (q.status) list = list.filter((g) => g.status === q.status);
       if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((g) => `${g.code} ${g.buyer_name} ${g.buyer_email} ${g.to_name} ${g.to_email}`.toLowerCase().includes(t)); }
-      return ok({ giftcards: list.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 400).map((g) => ({ ...g, status_label: GIFT_STATUS[g.status] })) });
+      const inside = inRange(q);
+      list = list.filter((g) => inside(localDay(g.paid_at || g.created_at)));
+      const sold = list.filter((g) => !['pending_payment', 'cancelled'].includes(g.status));
+      return ok({ summary: { total: list.length, sold: sold.length, amount: sum(sold, 'amount'), balance: sum(list.filter((g) => g.status === 'active'), 'balance') }, giftcards: list.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 400).map((g) => ({ ...g, status_label: GIFT_STATUS[g.status] })) });
     }
     if (method === 'POST' && !A[1]) { const r = await createGift(st, env, body, { staff }); audit(st, env, staff, `Emitió la gift card ${st.giftcards.at(-1).code} por ${fmtMoney(st.giftcards.at(-1).amount)}`); return ok(r); }
     const g = st.giftcards.find((x) => x.id === Number(A[1]));
@@ -2025,7 +2111,7 @@ export async function handle(st, env, req) {
   }
 
   if (A[0] === 'events') {
-    if (method === 'GET') return ok({ events: [...st.events].sort((a, b) => b.date.localeCompare(a.date)) });
+    if (method === 'GET') return ok({ events: st.events.filter((e) => inRange(q)(e.date)).sort((a, b) => b.date.localeCompare(a.date)) });
     const input = (e) => {
       const ev = { ...e };
       for (const k of ['title', 'description', 'image', 'from', 'to']) if (body[k] !== undefined) ev[k] = clean(body[k], k === 'description' ? 1200 : 200);
@@ -2141,10 +2227,10 @@ export async function handle(st, env, req) {
   }
   if (A[0] === 'emails' && method === 'GET') {
     if (A[1]) { const m = st.emails.find((x) => x.id === Number(A[1])); if (!m) fail(404, 'No encontramos ese email.'); return ok({ email: m }); }
-    return ok({ emails: [...st.emails].reverse().slice(0, 200).map(({ html, ...m }) => m), templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, t]) => [k, { label: t.label, to: t.to }])) });
+    return ok({ emails: [...st.emails].reverse().filter((m) => inRange(q)(localDay(m.at))).slice(0, 200).map(({ html, ...m }) => m), templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, t]) => [k, { label: t.label, to: t.to }])) });
   }
   if (A[0] === 'withdrawals') {
-    if (method === 'GET') return ok({ withdrawals: [...st.withdrawals].reverse() });
+    if (method === 'GET') return ok({ withdrawals: [...st.withdrawals].reverse().filter((w) => inRange(q)(localDay(w.created_at))) });
     if (method === 'PATCH') { const w = st.withdrawals.find((x) => x.id === Number(A[1])); if (!w) fail(404, 'No encontrado.'); if (body.status) { w.status = clean(body.status, 20); audit(st, env, staff, `Arrepentimiento ${w.code}: ${w.status}`); } return ok({ withdrawal: w }); }
   }
   if (A[0] === 'users') {
@@ -2216,11 +2302,11 @@ export async function handle(st, env, req) {
   }
   if (A[0] === 'pros') {
     needAdmin(staff);
-    const month = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : dayKey(localNow(env)).slice(0, 7);
+    const period = rangeOf(q, thisMonth(env));
     if (method === 'GET' && !A[1]) {
       const list = prosAll(st).sort((a, b) => (b.active !== false) - (a.active !== false) || a.name.localeCompare(b.name));
-      return ok({ month, pay_types: PAY_TYPES, services: [...st.services].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, price: s.price, mode: s.mode })),
-        pros: list.map((p) => { const r = commissionReport(st, env, p.id, month); return { ...proView(st, p), month: { done: r.done, next: r.next, sales: r.sales, earned: r.earned, upcoming: r.upcoming, base: r.base, total: r.total, projected: r.projected } }; }) });
+      return ok({ ...period, pay_types: PAY_TYPES, services: [...st.services].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, price: s.price, mode: s.mode })),
+        pros: list.map((p) => { const r = commissionReport(st, env, p.id, period); return { ...proView(st, p), month: { done: r.done, next: r.next, sales: r.sales, earned: r.earned, upcoming: r.upcoming, base: r.base, total: r.total, projected: r.projected } }; }) });
     }
     if (method === 'POST' && !A[1]) {
       const u = await proInput(st, env, body);
@@ -2232,7 +2318,7 @@ export async function handle(st, env, req) {
     const i = st.staff.findIndex((u) => u.id === Number(A[1]) && u.role === 'pro');
     if (i < 0) fail(404, 'No encontramos a esa asesora.');
     const p = st.staff[i];
-    if (method === 'GET') return ok({ pro: proView(st, p), report: commissionReport(st, env, p.id, month), pay_types: PAY_TYPES,
+    if (method === 'GET') return ok({ pro: proView(st, p), report: commissionReport(st, env, p.id, period), pay_types: PAY_TYPES,
       services: [...st.services].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, price: s.price, mode: s.mode })),
       audit: st.audit.filter((a) => a.user_id === p.id || a.pro_id === p.id).slice(-200).reverse().map(auditView) });
     if (method === 'PATCH') {
@@ -2272,7 +2358,8 @@ export async function handle(st, env, req) {
     let list = [...st.audit].reverse();
     if (Number(q.user)) list = list.filter((a) => a.user_id === Number(q.user));
     if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((a) => `${a.user} ${a.action}`.toLowerCase().includes(t)); }
-    if (isDate(q.from)) list = list.filter((a) => a.at.slice(0, 10) >= q.from);
+    const inside = inRange(q);
+    list = list.filter((a) => inside(localDay(a.at)));
     return ok({ audit: list.slice(0, 500).map(auditView), users: st.staff.map((u) => ({ id: u.id, name: u.name || u.email, role_label: roleLabel(u) })) });
   }
   fail(404, 'No existe esa ruta.');
@@ -2350,20 +2437,20 @@ async function proRoute(st, env, method, A, q, body, me) {
   if (A[0] === 'clients') {
     const keys = new Set(st.bookings.filter((b) => mine(b) && b.status !== 'expired').map(clientKey));
     const own = (k) => { if (!keys.has(String(k || '').toLowerCase())) fail(404, 'No encontramos esa clienta.'); };
-    if (method === 'GET' && !A[1]) { const r = clients(st, env, q); const list = r.clients.filter((c) => keys.has(c.key)); return { ...r, clients: list, total: list.length, summary: { ...r.summary, total: list.length } }; }
+    if (method === 'GET' && !A[1]) { const r = clients(st, env, q, mine); const list = r.clients.filter((c) => keys.has(c.key)); return { ...r, clients: list, total: list.length, summary: { ...r.summary, total: list.length } }; }
     if (method === 'GET' && A[1] === 'ficha') { own(q.key); return clientDetail(st, env, q.key); }
     if (method === 'POST' && A[1] === 'photos') { own(body.key); const r = await addClientPhoto(st, env, body, me); audit(st, env, me, `Sumó fotos de antes y después a ${r.client.name}`); return r; }
   }
   if (method === 'GET' && A[0] === 'dashboard') {
     const today = dayKey(localNow(env));
-    const r = commissionReport(st, env, me.id, today.slice(0, 7));
+    const r = commissionReport(st, env, me.id, rangeOf(q, thisMonth(env)));
     const next = st.bookings.filter((b) => mine(b) && b.start.slice(0, 10) >= today && ACTIVE.includes(b.status)).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 12);
-    return { today, next: next.map((b) => proBooking(st, b)), month: { done: r.done, next: r.next, sales: r.sales, earned: r.earned, upcoming: r.upcoming, base: r.base, total: r.total, projected: r.projected, pay: r.pay } };
+    return { today, next: next.map((b) => proBooking(st, b)), month: { done: r.done, next: r.next, sales: r.sales, earned: r.earned, upcoming: r.upcoming, base: r.base, total: r.total, projected: r.projected, pay: r.pay, from: r.from, to: r.to, base_partial: r.base_partial } };
   }
   if (method === 'GET' && A[0] === 'agenda') {
-    const date = isDate(q.date) ? q.date : dayKey(localNow(env));
-    return { date, resources: st.settings.resources, hours: st.settings.hours[weekday(date)] || [], blocks: st.blocks.filter((k) => k.date === date), pros: [],
-      bookings: st.bookings.filter((b) => mine(b) && b.start.startsWith(date) && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start)).map((b) => proBooking(st, b)) };
+    const today = dayKey(localNow(env)), { from, to } = rangeOf(q, { from: today, to: today }), inside = inRange({ from, to });
+    return { date: from, from, to, resources: st.settings.resources, hours: st.settings.hours[weekday(from)] || [], blocks: st.blocks.filter((k) => inside(k.date)), pros: [],
+      bookings: st.bookings.filter((b) => mine(b) && inside(b.start.slice(0, 10)) && b.status !== 'expired').sort((a, b) => a.start.localeCompare(b.start)).map((b) => proBooking(st, b)) };
   }
   // Carga turnos suyos (WhatsApp, teléfono o en la casa), con sus servicios.
   if (A[0] === 'slots' && method === 'GET') {
@@ -2378,10 +2465,10 @@ async function proRoute(st, env, method, A, q, body, me) {
   if (A[0] === 'bookings' && method === 'GET' && !A[1]) {
     let list = st.bookings.filter((b) => mine(b) && b.status !== 'expired');
     if (q.status) list = list.filter((b) => b.status === q.status);
-    if (isDate(q.from)) list = list.filter((b) => b.start >= q.from);
-    if (isDate(q.to)) list = list.filter((b) => b.start.slice(0, 10) <= q.to);
+    const inside = inRange(q);
+    list = list.filter((b) => inside(b.start.slice(0, 10)));
     if (q.q) { const t = String(q.q).toLowerCase(); list = list.filter((b) => `${b.code} ${b.name} ${b.service_name}`.toLowerCase().includes(t)); }
-    return { bookings: list.sort((a, b) => (q.order === 'asc' ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start))).slice(0, 400).map((b) => proBooking(st, b)) };
+    return { summary: bookingsSummary(st, list), bookings: list.sort((a, b) => (q.order === 'asc' ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start))).slice(0, 400).map((b) => proBooking(st, b)) };
   }
   if (A[0] === 'bookings' && A[1]) {
     const b = st.bookings.find((x) => x.id === Number(A[1]) && mine(x));
@@ -2403,8 +2490,8 @@ async function proRoute(st, env, method, A, q, body, me) {
     return { services: st.services.filter((s) => (me.services || []).includes(s.id)).sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: svcLabel(s), category: s.category, duration: s.duration, price: s.price, mode: s.mode, commission: Math.round((Number(s.price) || 0) * (pay.percent || 0) / 100) })),
       categories: st.settings.categories, resources: st.settings.resources, pay: { ...pay, label: PAY_TYPES[pay.type] } };
   }
-  if (method === 'GET' && A[0] === 'commissions') return commissionReport(st, env, me.id, q.month);
-  if (method === 'GET' && A[0] === 'audit') return { audit: st.audit.filter((a) => a.user_id === me.id).slice(-200).reverse().map(auditView) };
+  if (method === 'GET' && A[0] === 'commissions') return commissionReport(st, env, me.id, rangeOf(q, thisMonth(env)));
+  if (method === 'GET' && A[0] === 'audit') return { audit: st.audit.filter((a) => a.user_id === me.id && inRange(q)(localDay(a.at))).slice(-200).reverse().map(auditView) };
   fail(403, 'Tu usuario de asesora no tiene acceso a esta sección.');
 }
 

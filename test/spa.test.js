@@ -1231,3 +1231,58 @@ test('términos: sin razón social ni CUIT, con el correo de la casa, también e
   st.meta.migrations = st.meta.migrations.filter((k) => k !== 'terminos-correo-2026-12');
   assert.equal((await call(st, env, 'GET', '/api/site')).terms, nuevo);
 });
+
+test('filtro por período: caja, agenda, turnos, resumen, ganancias, comisiones y clientas suman solo las fechas elegidas', async () => {
+  const st = bare(), env = makeEnv();
+  st.staff.push({ id: 1, email: 'a@a.com', name: 'A', role: 'admin', password_hash: 'x$clave' },
+    { id: 2, email: 'p@a.com', name: 'Pía', role: 'pro', active: true, password_hash: 'x$clave', services: [1], pay: { type: 'basico_comision', percent: 40, base: 300000 }, created_at: '2026-01-05T12:00:00.000Z' });
+  st.ids.staff = 2;
+  const [admin, pia] = st.staff, get = (p, who = admin) => call(st, env, 'GET', '/api/admin' + p, null, who);
+  let id = 900;
+  // La seña del día 2 entra a las 23:30 de La Plata, que en UTC ya es el día 3.
+  const add = (day, extra = {}) => st.bookings.push({ id: ++id, code: 'T-' + id, token: 't' + id, service_id: 1, service_name: 'Ritual', resource: 'spa', start: `2026-11-${day} 10:00`, duration: 60, price: 50000, deposit: 10000, deposit_due: 10000, deposit_paid: 10000, gift_applied: 0,
+    pay_method: 'transfer', name: 'C' + id, email: `c${id}@x.com`, phone: '2215551234', status: 'completed', source: 'panel', created_at: `2026-11-${day}T12:00:00.000Z`, pro_id: 2, pro_name: 'Pía', commission_percent: 40, history: [], ...extra });
+  add('01'); add('02', { deposit_at: '2026-11-03T02:30:00.000Z' }); add('03'); add('05', { status: 'confirmed', deposit_paid: 0, pay_method: 'none' }); add('03', { status: 'cancelled', deposit_paid: 0 });
+  await call(st, env, 'POST', '/api/admin/cash/moves', { date: '2026-11-02', type: 'out', method: 'efectivo', amount: 4000, concept: 'Insumos' }, admin);
+
+  // Dos días
+  const cash = await get('/cash?from=2026-11-02&to=2026-11-03');
+  assert.deepEqual([cash.income, cash.expenses, cash.net], [20000, 4000, 16000]);
+  assert.deepEqual(cash.series.map((x) => [x.from, x.income]), [['2026-11-03', 10000], ['2026-11-02', 10000]]);
+  assert.equal(cash.pending.length, 2);
+  // Un día, como siempre, con la caja para cerrar; al revés, se ordena solo.
+  const day = await get('/cash?date=2026-11-02');
+  assert.equal(day.income, 10000); assert.equal(day.cash.expected, -4000);
+  assert.equal((await get('/cash?from=2026-11-03&to=2026-11-02')).income, 20000);
+  // La suma de los días da el período.
+  const month = await get('/cash?from=2026-11-01&to=2026-11-30');
+  let sumDays = 0; for (const x of month.series) sumDays += (await get('/cash?date=' + x.from)).income;
+  assert.equal(month.income, sumDays);
+  assert.equal((await get('/cash?from=2026-01-01&to=2026-12-31')).series.length, 12); // un año va mes a mes
+  await assert.rejects(get('/cash?from=2020-01-01&to=2026-12-31'), (e) => e.status === 422);
+
+  assert.deepEqual((await get('/agenda?from=2026-11-02&to=2026-11-05')).bookings.map((b) => b.start.slice(8, 10)), ['02', '03', '03', '05']);
+  assert.equal((await get('/agenda?from=2026-11-02&to=2026-11-05', pia)).bookings.length, 4);
+  const list = await get('/bookings?from=2026-11-02&to=2026-11-03');
+  assert.deepEqual([list.summary.total, list.summary.active, list.summary.price, list.summary.deposits], [3, 2, 100000, 20000]);
+
+  const dash = (await get('/dashboard?from=2026-11-02&to=2026-11-03')).period;
+  assert.deepEqual([dash.income, dash.expenses, dash.bookings, dash.deposits], [20000, 4000, 2, 20000]);
+
+  // Comisiones: el básico es proporcional a los días (3 de 30) y entero en el mes completo.
+  const com = await get('/commissions?from=2026-11-01&to=2026-11-03', pia);
+  assert.deepEqual([com.done, com.earned, com.base, com.base_partial], [3, 60000, 30000, true]);
+  assert.equal((await get('/commissions?month=2026-11', pia)).base, 300000);
+  assert.equal((await get('/pros?from=2026-11-01&to=2026-11-03')).pros[0].month.total, 90000);
+  const pnl = await get('/pnl?from=2026-11-01&to=2026-11-03');
+  assert.deepEqual([pnl.total.income, pnl.total.expenses, pnl.total.commissions, pnl.total.result], [30000, 4000, 90000, -64000]);
+  const year = await get('/pnl?months=12');
+  assert.equal(year.months.length, 12); assert.equal(year.months[0].month, '2026-11'); assert.equal(year.months.at(-1).month, '2025-12');
+
+  const cl = await get('/clients?from=2026-11-02&to=2026-11-03');
+  assert.deepEqual([cl.clients.length, cl.period.visits, cl.period.spent, cl.period.news], [2, 2, 100000, 2]);
+  assert.equal((await get('/clients')).period, null);
+  // Los movimientos del panel, por la fecha de La Plata.
+  assert.equal((await get('/audit?from=2026-11-04')).audit.length, 0);
+  assert.ok((await get('/audit?to=2026-11-03')).audit.length > 0);
+});
