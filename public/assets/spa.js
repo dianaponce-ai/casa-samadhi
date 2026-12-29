@@ -942,13 +942,13 @@ async function accountSubmit(form) {
 }
 
 // ── "Psst… no te vayas" ──────────────────────────────────
-// Aviso con el descuento por transferencia, una vez por día, a quien se está por ir sin reservar:
+// Un mensaje cariñoso (sin descuentos), una vez por día, a quien se está por ir sin reservar:
 // en la computadora, cuando el mouse sale por arriba; en el celular (no hay forma de saber que cierra), después de
 // 40 segundos sin tocar nada; en los dos, al volver después de haberse ido a otra pestaña o app.
 const stay = { since: Date.now(), left: 0, timer: 0, focus: null };
 const stayBox = () => $('#stayBox');
 function canStay() {
-  if (!SITE || !transferPct() || THANKS || !stayBox().hidden || !$('#workBox').hidden || $('#mnav').classList.contains('on')) return false;
+  if (!SITE || THANKS || !stayBox().hidden || !$('#workBox').hidden || $('#mnav').classList.contains('on')) return false;
   if (Date.now() - stay.since < 6000 || visit.booked() || bk.sending) return false;
   // En su turno, su cuenta, una gift card o los términos no se interrumpe; tampoco mientras escribe.
   if (location.hash && !/^#(reservar|turnos)?$/.test(location.hash) && $('#drawer').classList.contains('on')) return false;
@@ -959,25 +959,26 @@ function canStay() {
 function openStay() {
   if (!canStay()) return;
   try { localStorage.setItem('cs-psst', String(Date.now())); } catch {}
-  const pct = transferPct();
   stay.focus = document.activeElement;
   stayBox().innerHTML = `<div class="stay" role="dialog" aria-modal="true" aria-labelledby="stayT">
     <button class="close" data-stay="no" aria-label="Cerrar">${ICON_X}</button>
-    <div class="stay-k">Psst…</div><h3 id="stayT">¡No te vayas!</h3>
-    <p>Si reservás ahora, te damos un</p><div class="stay-n">${pct}% off</div><p>agendando por transferencia. Se descuenta del precio de tu servicio.</p>
-    <button class="btn solid wide" data-stay="yes">${bk.items.length || bk.service ? 'Seguir con mi reserva' : 'Reservar'} con ${pct}% off</button>
-    <button class="link-btn" data-stay="no">No, gracias</button></div>`;
+    <div class="stay-k">Psst…</div><h3 id="stayT">No te olvides de vos</h3>
+    <p>Cuidarte, quererte y apartar un rato para vos también es importante. Acá te esperamos.</p>
+    <button class="btn solid wide" data-stay="yes">${bk.items.length || bk.service ? 'Seguir con mi reserva' : 'Reservar mi momento'}</button>
+    <button class="link-btn" data-stay="no">Ahora no</button></div>`;
   stayBox().hidden = false; document.body.classList.add('lb-on');
   setTimeout(() => $('#stayBox .btn')?.focus({ preventScroll: true }), 50);
 }
 function closeStay(yes) {
   stayBox().hidden = true; stayBox().innerHTML = ''; document.body.classList.remove('lb-on');
   if (!yes) return stay.focus?.focus?.({ preventScroll: true });
-  useTransfer();
+  goOnBooking();
 }
-/** Sigue la reserva (o la empieza) pagando por transferencia. */
-function useTransfer() {
-  readBkForm(); bk.payMethod = 'transfer';
+/** Desde la barra del descuento: sigue la reserva (o la empieza) pagando por transferencia. */
+function useTransfer() { goOnBooking('transfer'); }
+/** Sigue la reserva donde estaba, o la empieza. */
+function goOnBooking(payMethod) {
+  readBkForm(); if (payMethod) bk.payMethod = payMethod;
   if (!SOLO) return openBooking();
   if (location.hash && !/^#(reservar|turnos)?$/.test(location.hash)) return closeAll();
   renderBooking();
