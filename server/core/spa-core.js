@@ -208,6 +208,11 @@ const MIGRATIONS = {
     for (const f of C?.faq || []) if (f.a) f.a = f.a.replace(` ${FAQ_TRANSFER}`, '').replace(FAQ_TRANSFER, '');
     if (C?.terms) C.terms = C.terms.replace(`${TERMS_TRANSFER}\n`, '').replace(TERMS_TRANSFER, '');
   },
+  'terminos-minutos-2026-12': (st) => {
+    // Los términos dicen cuántos minutos se guarda el horario mientras se paga: los que están en Configuración.
+    const C = st.settings.content, min = Number(st.settings.booking?.holdMinutes) || 30;
+    if (C?.terms) C.terms = C.terms.replace('el horario queda reservado durante 30 minutos', `el horario queda reservado durante ${min} minutos`);
+  },
 };
 /** El usuario web master (sin contraseña hasta que la defina). */
 function addWebmaster(st, at) {
