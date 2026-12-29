@@ -22,6 +22,83 @@ const shortWhen = (s) => { const [d, t] = s.split(' '); const [, m, dd] = d.spli
 const at = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }) : '');
 const todayKey = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const addDay = (k, n) => new Date(Date.parse(k + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+
+// ── Filtro por período ───────────────────────────────────
+// El mismo en todas las secciones: botones rápidos, desde y hasta, y flechas para ir al período anterior o al siguiente.
+const monthKey = () => todayKey().slice(0, 7);
+const addMonth = (m, n) => { const [y, mm] = m.split('-').map(Number); return new Date(Date.UTC(y, mm - 1 + n, 1)).toISOString().slice(0, 7); };
+const monthEnd = (m) => addDay(addMonth(m, 1) + '-01', -1);
+const PRESETS = {
+  ayer: ['Ayer', (t) => [addDay(t, -1), addDay(t, -1)]], hoy: ['Hoy', (t) => [t, t]], manana: ['Mañana', (t) => [addDay(t, 1), addDay(t, 1)]],
+  semana: ['Esta semana', (t) => { const lun = addDay(t, -((new Date(t + 'T00:00:00Z').getUTCDay() + 6) % 7)); return [lun, addDay(lun, 6)]; }],
+  prox7: ['Próximos 7 días', (t) => [t, addDay(t, 6)]], ult7: ['Últimos 7 días', (t) => [addDay(t, -6), t]], ult30: ['Últimos 30 días', (t) => [addDay(t, -29), t]], ult90: ['Últimos 90 días', (t) => [addDay(t, -89), t]],
+  mes: ['Este mes', (t) => [t.slice(0, 7) + '-01', monthEnd(t.slice(0, 7))]], mesant: ['Mes pasado', (t) => { const m = addMonth(t.slice(0, 7), -1); return [m + '-01', monthEnd(m)]; }],
+  meses12: ['Últimos 12 meses', (t) => [addMonth(t.slice(0, 7), -11) + '-01', monthEnd(t.slice(0, 7))]],
+  proximos: ['Próximos', (t) => [t, '']], anteriores: ['Anteriores', (t) => ['', addDay(t, -1)]], todo: ['Todas las fechas', () => ['', '']],
+};
+let PERIODS = {}; // el último período elegido en cada sección
+/** Período de una sección. Los botones rápidos se guardan por nombre, así "Hoy" sigue siendo hoy al día siguiente. */
+function period(sec, def) {
+  const p = PERIODS[sec] || (PERIODS[sec] = { key: def });
+  if (!p.key) return p;
+  const [from, to] = PRESETS[p.key][1](todayKey());
+  return { key: p.key, from, to };
+}
+const periodQs = (p) => new URLSearchParams({ from: p.from, to: p.to }).toString();
+const isMonth = (p) => !!p.from && p.from.endsWith('-01') && p.to === monthEnd(p.from.slice(0, 7));
+function periodLabel({ from, to }) {
+  if (!from && !to) return 'Todas las fechas';
+  const year = todayKey().slice(0, 4), yr = (k) => (k.slice(0, 4) === year ? '' : ` de ${k.slice(0, 4)}`);
+  const dm = (k) => `${Number(k.slice(8))} de ${MONTHS[Number(k.slice(5, 7)) - 1]}`;
+  if (!to) return `Desde el ${dm(from)}${yr(from)}`;
+  if (!from) return `Hasta el ${dm(to)}${yr(to)}`;
+  if (from === to) return capF(longDay(from)) + yr(from);
+  if (isMonth({ from, to })) return `${capF(MONTHS[Number(from.slice(5, 7)) - 1])} ${from.slice(0, 4)}`;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8))} al ${dm(to)}${yr(to)}`;
+  return `${dm(from)}${from.slice(0, 4) === to.slice(0, 4) ? '' : ` de ${from.slice(0, 4)}`} al ${dm(to)}${from.slice(0, 4) === to.slice(0, 4) ? yr(to) : ` de ${to.slice(0, 4)}`}`;
+}
+/** El período anterior (-1) o el siguiente (1), del mismo largo. Un mes entero pasa al mes entero de al lado. */
+function shiftPeriod({ from, to }, n) {
+  if (isMonth({ from, to })) { const m = addMonth(from.slice(0, 7), n); return { from: m + '-01', to: monthEnd(m) }; }
+  const len = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
+  return { from: addDay(from, n * len), to: addDay(to, n * len) };
+}
+/** Dibuja el filtro en `box`. open: se puede dejar una punta vacía (listas). onPick recibe el período elegido. */
+function drawPeriod(box, p, { presets, open = false }, onPick) {
+  const now = todayKey(), on = p.key || presets.find((k) => { const [f, t] = PRESETS[k][1](now); return f === p.from && t === p.to; });
+  const full = p.from && p.to;
+  box.className = 'period';
+  box.innerHTML = `<div class="seg">${presets.map((k) => `<button type="button" data-pk="${k}" aria-pressed="${k === on}">${PRESETS[k][0]}</button>`).join('')}</div>
+    <div class="period-dates"><label>Desde <input type="date" data-pf value="${p.from}"></label><label>Hasta <input type="date" data-pt value="${p.to}"></label><button type="button" class="btn sm primary" data-pgo>Ver</button></div>
+    <div class="period-now">${full ? '<button type="button" class="btn sm" data-ps="-1" aria-label="Período anterior">←</button>' : ''}<span class="t">${esc(periodLabel(p))}</span>${full ? '<button type="button" class="btn sm" data-ps="1" aria-label="Período siguiente">→</button>' : ''}</div>`;
+  const $f = box.querySelector('[data-pf]'), $t = box.querySelector('[data-pt]');
+  const go = () => {
+    let from = $f.value, to = $t.value;
+    if (!open) { from = from || to; to = to || from; if (!from) return toast('Elegí desde y hasta qué día', true); }
+    if ([from, to].some((d) => d && (d < '2020-01-01' || d > '2100-01-01'))) return toast('Revisá el año de las fechas', true);
+    if (from && to && from > to) [from, to] = [to, from];
+    if (!open && Date.parse(to) - Date.parse(from) >= 1100 * 864e5) return toast('Elegí un período de hasta 3 años', true);
+    onPick({ from, to });
+  };
+  box.querySelector('[data-pgo]').onclick = go;
+  for (const i of [$f, $t]) i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  box.querySelectorAll('[data-pk]').forEach((b) => (b.onclick = () => { const [from, to] = PRESETS[b.dataset.pk][1](todayKey()); onPick({ key: b.dataset.pk, from, to }); }));
+  box.querySelectorAll('[data-ps]').forEach((b) => (b.onclick = () => onPick(shiftPeriod(p, Number(b.dataset.ps)))));
+}
+/** Filtro de una sección: recuerda lo elegido y vuelve a cargar los datos. */
+function mountPeriod(sec, def, opts, reload) {
+  const box = $('#period');
+  drawPeriod(box, period(sec, def), opts, (p) => { PERIODS[sec] = p; if (opts.keep) mountPeriod(sec, def, opts, reload); Promise.resolve(reload()).catch((e) => toast(e.message, true)); });
+}
+/** Agenda y caja llevan el período en la dirección: #caja/2026-12-28 o #caja/2026-12-22_2026-12-28. */
+function hashPeriod(id) {
+  let [from, to] = String(id || '').split('_').map((d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ''));
+  from = from || todayKey(); to = to || from;
+  return from > to ? { from: to, to: from } : { from, to };
+}
+const periodHash = ({ from, to }) => (from === to ? from : `${from}_${to}`);
+const PAY_PRESETS = ['hoy', 'semana', 'ult7', 'mes', 'mesant'];
+const LIST_PRESETS = ['todo', 'hoy', 'semana', 'ult7', 'mes', 'mesant'];
 const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 
 let toastT;
@@ -105,9 +182,37 @@ async function services() { if (!SERVICES) { const r = await api('/services'); S
 
 // ── Agenda ───────────────────────────────────────────────
 let agendaPro = '';
-async function viewAgenda(date) {
-  date = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : todayKey();
-  const a = await api('/agenda?date=' + date + (agendaPro && !isPro() ? '&pro=' + agendaPro : ''));
+const AGENDA_PRESETS = ['hoy', 'manana', 'semana', 'prox7', 'mes'];
+const agendaHead = (a, sub) => `<div class="page-head"><div><h1>${isPro() ? 'Mi agenda' : 'Agenda'}</h1><div class="sub">${sub}</div></div>
+      <div class="actions">${isPro() ? '' : `${a.pros?.length ? `<select id="agPro" aria-label="Asesora"><option value="">Todas las asesoras</option>${a.pros.map((p) => `<option value="${p.id}" ${String(p.id) === agendaPro ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}`}<button class="btn primary" id="newBk">Cargar turno</button></div></div>
+    <div id="period"></div>
+    <div id="bkForm"></div>`;
+const agendaTable = (list) => `<div class="tablewrap"><table><tr><th>Hora</th><th>Clienta</th><th>Servicio</th>${isPro() ? '' : '<th>Asesora</th>'}<th>Estado</th><th class="r">${isPro() ? 'Tu comisión' : 'Resta cobrar'}</th></tr>
+      ${list.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${b.start.slice(11)}</td><td>${esc(b.name)}<div class="small muted">${esc(b.phone)}</div></td><td>${esc(b.service_name)}</td>${isPro() ? '' : `<td>${esc(b.pro_name || '—')}</td>`}<td>${pill(b.status)}</td><td class="r n">${isPro() ? (b.status === 'cancelled' ? '—' : fmt(b.commission)) : b.price ? fmt(Math.max(0, b.price - b.deposit_paid - b.gift_applied)) : '—'}</td></tr>`).join('')}</table></div>`;
+function wireAgenda(p) {
+  drawPeriod($('#period'), p, { presets: AGENDA_PRESETS }, (x) => navTo('agenda/' + periodHash(x)));
+  $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
+  if ($('#agPro')) $('#agPro').onchange = (e) => { agendaPro = e.target.value; viewAgenda(periodHash(p)); };
+  const today = todayKey();
+  $('#newBk').onclick = () => openManualBooking($('#bkForm'), p.from === p.to || p.from > today || p.to < today ? p.from : today);
+}
+/** Varios días juntos: los turnos agrupados por día. */
+function viewAgendaRange(a, p) {
+  const active = a.bookings.filter((b) => b.status !== 'cancelled');
+  const blocks = a.blocks.filter((k) => !k.pro_id);
+  const days = [...new Set([...a.bookings.map((b) => b.start.slice(0, 10)), ...blocks.map((k) => k.date)])].sort();
+  const roomOf = (k) => (k.resource === 'all' ? 'toda la casa' : a.resources.find((x) => x.key === k.resource)?.name || '');
+  $('#view').innerHTML = `${agendaHead(a, `${active.length} turno${active.length === 1 ? '' : 's'} en el período`)}
+    ${days.length ? days.map((d) => { const l = a.bookings.filter((b) => b.start.startsWith(d)), n = l.filter((b) => b.status !== 'cancelled').length;
+      return `<div class="card" style="margin-bottom:14px"><div class="day-head"><h2><a href="#agenda/${d}">${esc(periodLabel({ from: d, to: d }))}</a></h2><span class="small muted">${n} turno${n === 1 ? '' : 's'}</span></div>
+        ${blocks.filter((k) => k.date === d).map((k) => `<p class="small muted" style="margin:0 0 8px">Bloqueado ${k.from ? `de ${k.from} a ${k.to}` : 'todo el día'} · ${esc(roomOf(k))}${k.reason ? ` · ${esc(k.reason)}` : ''}</p>`).join('')}
+        ${l.length ? agendaTable(l) : ''}</div>`; }).join('') : '<div class="empty card">No hay turnos en este período.</div>'}`;
+  wireAgenda(p);
+}
+async function viewAgenda(id) {
+  const p = hashPeriod(id), date = p.from;
+  const a = await api('/agenda?' + periodQs(p) + (agendaPro && !isPro() ? '&pro=' + agendaPro : ''));
+  if (p.from !== p.to) return viewAgendaRange(a, p);
   const open = a.hours.length ? Math.min(...a.hours.map((w) => toMin(w.from))) : 9 * 60;
   const close = a.hours.length ? Math.max(...a.hours.map((w) => toMin(w.to))) : 19 * 60;
   const first = Math.min(open, ...a.bookings.map((b) => toMin(b.start.slice(11)))), last = Math.max(close, ...a.bookings.map((b) => toMin(b.start.slice(11)) + b.duration));
@@ -118,10 +223,7 @@ async function viewAgenda(date) {
   const cols = isPro() ? a.resources.filter((r) => a.bookings.some((b) => b.resource === r.key)) : a.resources;
   const resources = cols.length ? cols : a.resources.slice(0, 1);
   $('#view').innerHTML = `
-    <div class="page-head"><div><h1>${isPro() ? 'Mi agenda' : 'Agenda'}</h1><div class="sub">${active.length} turno${active.length === 1 ? '' : 's'} · ${a.hours.length ? a.hours.map((w) => `${w.from} a ${w.to}`).join(' y ') : 'cerrado'}</div></div>
-      <div class="actions">${isPro() ? '' : `${a.pros?.length ? `<select id="agPro" aria-label="Asesora"><option value="">Todas las asesoras</option>${a.pros.map((p) => `<option value="${p.id}" ${String(p.id) === agendaPro ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}`}<button class="btn primary" id="newBk">Cargar turno</button></div></div>
-    <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-d="${addDay(date, -1)}">← Anterior</button><button class="btn sm" data-d="${todayKey()}">Hoy</button><button class="btn sm" data-d="${addDay(date, 1)}">Siguiente →</button><input type="date" id="agDate" value="${date}"><span class="t">${esc(capF(longDay(date)))}</span></div>
-    <div id="bkForm"></div>
+    ${agendaHead(a, `${active.length} turno${active.length === 1 ? '' : 's'} · ${a.hours.length ? a.hours.map((w) => `${w.from} a ${w.to}`).join(' y ') : 'cerrado'}`)}
     <div class="agenda" style="--cols:${resources.length};--h:${y(to)}px;--hour:${60 * PX}px">
       <div class="colh"></div>${resources.map((r) => `<div class="colh">${esc(r.name)}${r.capacity > 1 ? ` · ${r.capacity} a la vez` : ''}</div>`).join('')}
       <div class="times">${hoursLbl.join('')}</div>
@@ -133,13 +235,8 @@ async function viewAgenda(date) {
           ${bks.map((b, i) => { const s = toMin(b.start.slice(11)); const same = bks.filter((x, j) => j < i && toMin(x.start.slice(11)) < s + b.duration && s < toMin(x.start.slice(11)) + x.duration).length; return `<a class="ev s-${b.status}" href="#turno/${b.id}" style="top:${y(s)}px;height:${Math.max(26, b.duration * PX - 2)}px;${same ? `left:${4 + same * 18}px` : ''}"><b>${b.start.slice(11)} · ${esc(b.name)}</b>${esc(b.service_name)}${b.pro_name && !isPro() ? ` · ${esc(b.pro_name)}` : ''}${b.status !== 'confirmed' ? ` · ${esc(STATUS[b.status])}` : ''}</a>`; }).join('')}</div>`;
       }).join('')}
     </div>
-    ${a.bookings.length ? `<div class="card" style="margin-top:14px"><h2>Lista del día</h2><div class="tablewrap"><table><tr><th>Hora</th><th>Clienta</th><th>Servicio</th>${isPro() ? '' : '<th>Asesora</th>'}<th>Estado</th><th class="r">${isPro() ? 'Tu comisión' : 'Resta cobrar'}</th></tr>
-      ${a.bookings.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${b.start.slice(11)}</td><td>${esc(b.name)}<div class="small muted">${esc(b.phone)}</div></td><td>${esc(b.service_name)}</td>${isPro() ? '' : `<td>${esc(b.pro_name || '—')}</td>`}<td>${pill(b.status)}</td><td class="r n">${isPro() ? (b.status === 'cancelled' ? '—' : fmt(b.commission)) : b.price ? fmt(Math.max(0, b.price - b.deposit_paid - b.gift_applied)) : '—'}</td></tr>`).join('')}</table></div></div>` : ''}`;
-  $$('[data-d]').forEach((b) => (b.onclick = () => navTo('agenda/' + b.dataset.d)));
-  $('#agDate').onchange = (e) => e.target.value && navTo('agenda/' + e.target.value);
-  $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
-  if ($('#agPro')) $('#agPro').onchange = (e) => { agendaPro = e.target.value; viewAgenda(date); };
-  $('#newBk').onclick = () => openManualBooking($('#bkForm'), date);
+    ${a.bookings.length ? `<div class="card" style="margin-top:14px"><h2>Lista del día</h2>${agendaTable(a.bookings)}</div>` : ''}`;
+  wireAgenda(p);
 }
 const FREE_TIME = '__libre'; // opción "Otra hora (libre)" del panel de administración
 /** Botón "Cargar turno": abre el formulario en `box` (agenda, turnos o ficha de la clienta). */
@@ -220,22 +317,52 @@ function manualBooking(box, date, svcs, client = {}) {
 
 // ── Caja y facturación ───────────────────────────────────
 const METHOD_OPTS = (sel = 'efectivo') => Object.entries({ efectivo: 'Efectivo', transferencia: 'Transferencia', mercadopago: 'Mercado Pago', debito: 'Débito', credito: 'Crédito' }).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
-async function viewCash(date) {
-  const r = await api('/cash' + (date ? '?date=' + date : ''));
-  const d = r.date, closed = r.closing, isToday = d === r.today;
-  const kpi = (l, v, sub = '', cls = '') => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
-  const signed = (m) => `${m.type === 'out' ? '− ' : ''}${fmt(m.amount)}`;
+const CASH_PRESETS = ['hoy', 'ayer', 'semana', 'ult7', 'mes', 'mesant'];
+const kpiCard = (l, v, sub = '', cls = '') => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+const methodTable = (r) => `<div class="card" style="margin-bottom:14px"><h2>Por medio de pago</h2><div class="tablewrap"><table><tr><th>Medio</th><th class="r">Ingresos</th><th class="r">Egresos</th><th class="r">Neto</th></tr>
+      ${Object.entries(r.byMethod).map(([k, v]) => `<tr><td>${esc(r.methods[k] || k)}</td><td class="r n">${v.in ? fmt(v.in) : '—'}</td><td class="r n">${v.out ? fmt(v.out) : '—'}</td><td class="r n"><b>${fmt(v.in - v.out)}</b></td></tr>`).join('')}
+      <tr><td><b>Total</b></td><td class="r n"><b>${fmt(r.income)}</b></td><td class="r n"><b>${fmt(r.expenses)}</b></td><td class="r n"><b>${fmt(r.net)}</b></td></tr></table></div></div>`;
+const signed = (m) => `${m.type === 'out' ? '− ' : ''}${fmt(m.amount)}`;
+/** Cobrar el saldo de un turno: queda en la caja de `date` (o en la de hoy). */
+const wireCollect = (date, reload) => $$('[data-collect]').forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api('/cash/moves', { method: 'POST', body: { ...(date ? { date } : {}), type: 'in', method: $(`[data-pm="${b.dataset.collect}"]`).value, amount: b.dataset.amt, booking_id: b.dataset.collect } }); toast('Cobro registrado'); reload(); } catch (err) { toast(err.message, true); b.disabled = false; } }));
+/** Varios días juntos: solo totales y movimientos. La caja se abre y se cierra por día. */
+function viewCashRange(r, p) {
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Caja y facturación</h1><div class="sub">Totales del período. Para cargar movimientos o cerrar la caja, entrá al día.</div></div></div><div id="period"></div>
+    <div class="grid g4" style="margin-bottom:14px">
+      ${kpiCard('Facturación del período', fmt(r.income), `${num(r.moves_in)} ingreso${r.moves_in === 1 ? '' : 's'}`, 'accent')}
+      ${kpiCard('Egresos', fmt(r.expenses), r.expenses ? `${num(r.moves_out)} movimiento${r.moves_out === 1 ? '' : 's'}` : '')}
+      ${kpiCard('Neto', fmt(r.net))}
+      ${kpiCard('Saldos por cobrar', fmt(r.pending.reduce((a, b) => a + b.rest, 0)), `${num(r.pending.length)} turno${r.pending.length === 1 ? '' : 's'} del período`)}
+    </div>
+    ${methodTable(r)}
+    <div class="grid g2">
+      <div class="grid" style="align-content:start">
+        <div class="card"><h2>${r.by === 'month' ? 'Mes a mes' : 'Día por día'}</h2><div class="tablewrap"><table><tr><th>${r.by === 'month' ? 'Mes' : 'Día'}</th><th class="r">Ingresos</th><th class="r">Egresos</th><th class="r">Neto</th><th></th></tr>
+          ${r.series.map((x) => `<tr class="click" data-href="caja/${periodHash(x)}"><td class="n">${r.by === 'month' ? esc(periodLabel(x)) : dateOnly(x.from)}</td><td class="r n">${x.income ? fmt(x.income) : '—'}</td><td class="r n">${x.expenses ? fmt(x.expenses) : '—'}</td><td class="r n"><b>${fmt(x.net)}</b></td><td>${x.closed ? '<span class="pill s-completed">Cerrada</span>' : ''}</td></tr>`).join('')}</table></div></div>
+      </div>
+      <div class="grid" style="align-content:start">
+        ${r.pending.length ? `<div class="card form"><h2>Saldos por cobrar</h2><p class="small muted">Turnos del período con saldo pendiente. Al cobrar queda en la caja de hoy y en el turno.</p><div class="tablewrap"><table>${r.pending.map((b) => `<tr><td class="n">${dateOnly(b.date)}<div class="small muted">${b.time}</div></td><td><a href="#turno/${b.id}">${esc(b.name)}</a><div class="small muted">${esc(b.service_name)}${b.pro_name ? ` · ${esc(b.pro_name)}` : ''}</div></td><td class="r n"><b>${fmt(b.rest)}</b></td><td class="r"><select data-pm="${b.id}" aria-label="Medio de pago">${METHOD_OPTS()}</select> <button class="btn sm primary" data-collect="${b.id}" data-amt="${b.rest}">Cobrar</button></td></tr>`).join('')}</table></div></div>` : ''}
+        <div class="card"><h2>Movimientos del período</h2>${r.moves.length ? `<div class="tablewrap"><table>${r.moves.map((m) => `<tr><td class="n">${dateOnly(m.date)}</td><td>${esc(m.concept)}<div class="small muted">${esc(m.method_label)}${m.auto ? ' · online' : m.by ? ` · ${esc(m.by)}` : ''}</div></td><td class="r n ${m.type === 'out' ? 'warn' : ''}">${signed(m)}</td></tr>`).join('')}</table></div>${r.moves_in + r.moves_out > r.moves.length ? `<p class="small muted" style="margin-top:8px">Se muestran los últimos ${r.moves.length} de ${num(r.moves_in + r.moves_out)}. Los totales cuentan todos.</p>` : ''}` : '<p class="muted">No hay movimientos en este período.</p>'}</div>
+      </div>
+    </div>`;
+  drawPeriod($('#period'), p, { presets: CASH_PRESETS }, (x) => navTo('caja/' + periodHash(x)));
+  $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
+  wireCollect('', () => viewCash(periodHash(p)));
+}
+async function viewCash(id) {
+  const p = hashPeriod(id);
+  const r = await api('/cash?' + periodQs(p));
+  if (p.from !== p.to) return viewCashRange(r, p);
+  const d = r.date, closed = r.closing, isToday = d === r.today, kpi = kpiCard;
   $('#view').innerHTML = `<div class="page-head"><div><h1>Caja y facturación</h1><div class="sub">${esc(capF(longDay(d)))}${closed ? ' · <span class="pill s-completed">Caja cerrada</span>' : isToday ? ' · <span class="pill s-confirmed">Caja abierta</span>' : ''}</div></div>
-      <div class="actions daynav"><button class="btn sm" data-cd="${addDay(d, -1)}">← Día anterior</button><button class="btn sm" data-cd="${r.today}">Hoy</button><button class="btn sm" data-cd="${addDay(d, 1)}" ${d >= r.today ? 'disabled' : ''}>Día siguiente →</button><input type="date" id="cDate" value="${d}" max="${r.today}"></div></div>
+      </div><div id="period"></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi('Facturación del día', fmt(r.income), `${r.moves.filter((m) => m.type === 'in').length} ingresos`, 'accent')}
       ${kpi('Egresos', fmt(r.expenses), r.expenses ? `${r.moves.filter((m) => m.type === 'out').length} movimientos` : '')}
       ${kpi('Neto', fmt(r.net))}
       ${kpi('Efectivo en caja', fmt(closed ? closed.counted : r.cash.expected), closed ? `contado al cierre · quedó ${fmt(closed.leaves)}` : `fondo ${fmt(r.cash.opening)} + ${fmt(r.cash.in)} − ${fmt(r.cash.out)}`)}
     </div>
-    <div class="card" style="margin-bottom:14px"><h2>Por medio de pago</h2><div class="tablewrap"><table><tr><th>Medio</th><th class="r">Ingresos</th><th class="r">Egresos</th><th class="r">Neto</th></tr>
-      ${Object.entries(r.byMethod).map(([k, v]) => `<tr><td>${esc(r.methods[k] || k)}</td><td class="r n">${v.in ? fmt(v.in) : '—'}</td><td class="r n">${v.out ? fmt(v.out) : '—'}</td><td class="r n"><b>${fmt(v.in - v.out)}</b></td></tr>`).join('')}
-      <tr><td><b>Total</b></td><td class="r n"><b>${fmt(r.income)}</b></td><td class="r n"><b>${fmt(r.expenses)}</b></td><td class="r n"><b>${fmt(r.net)}</b></td></tr></table></div></div>
+    ${methodTable(r)}
     <div class="grid g2">
       <div class="grid" style="align-content:start">
         ${r.pending.length ? `<div class="card form"><h2>Saldos por cobrar</h2><p class="small muted">Turnos del día con saldo pendiente. Al cobrar queda en la caja y en el turno.</p><table>${r.pending.map((b) => `<tr><td class="n">${b.time}</td><td><a href="#turno/${b.id}">${esc(b.name)}</a><div class="small muted">${esc(b.service_name)}${b.pro_name ? ` · ${esc(b.pro_name)}` : ''}</div></td><td class="r n"><b>${fmt(b.rest)}</b></td><td class="r">${closed ? '' : `<select data-pm="${b.id}">${METHOD_OPTS()}</select> <button class="btn sm primary" data-collect="${b.id}" data-amt="${b.rest}">Cobrar</button>`}</td></tr>`).join('')}</table></div>` : ''}
@@ -260,14 +387,14 @@ async function viewCash(date) {
     </div>`;
   const go = (x) => navTo('caja/' + x);
   $$('[data-cd]').forEach((b) => (b.onclick = () => !b.disabled && go(b.dataset.cd)));
-  $('#cDate').onchange = (e) => e.target.value && go(e.target.value);
+  drawPeriod($('#period'), p, { presets: CASH_PRESETS }, (x) => navTo('caja/' + periodHash(x)));
   const reload = () => viewCash(d);
   $('#mvAdd')?.addEventListener('click', async (e) => {
     e.target.disabled = true; $('#mvErr').textContent = '';
     try { await api('/cash/moves', { method: 'POST', body: { date: d, type: $('#mvType').value, method: $('#mvMethod').value, amount: $('#mvAmt').value, concept: $('#mvConcept').value } }); toast('Movimiento cargado'); reload(); }
     catch (err) { $('#mvErr').textContent = err.message; e.target.disabled = false; }
   });
-  $$('[data-collect]').forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api('/cash/moves', { method: 'POST', body: { date: d, type: 'in', method: $(`[data-pm="${b.dataset.collect}"]`).value, amount: b.dataset.amt, booking_id: b.dataset.collect } }); toast('Cobro registrado'); reload(); } catch (err) { toast(err.message, true); b.disabled = false; } }));
+  wireCollect(d, reload);
   $$('[data-mvdel]').forEach((b) => (b.onclick = (e) => confirmInline(e.target, '¿Borrar el movimiento?', async () => { try { await api('/cash/moves/' + b.dataset.mvdel, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, true); } }, 'Borrar')));
   const diff = () => { const v = $('#clCount')?.value; if (v === '' || v === undefined) { $('#clDiff').textContent = ''; return; } const df = Number(v) - r.cash.expected; $('#clDiff').textContent = df ? `${df > 0 ? 'Sobran' : 'Faltan'} ${fmt(Math.abs(df))} · quedan ${fmt(Number(v) - (Number($('#clOut').value) || 0))} para mañana` : `Sin diferencia · quedan ${fmt(Number(v) - (Number($('#clOut').value) || 0))} para mañana`; };
   $('#clCount')?.addEventListener('input', diff); $('#clOut')?.addEventListener('input', diff);
@@ -280,34 +407,41 @@ async function viewCash(date) {
 // ── Ganancias y pérdidas ─────────────────────────────────
 const monthName = (k) => { const [y, m] = k.split('-').map(Number); return `${capF(MONTHS[m - 1])} ${y}`; };
 async function viewPnl() {
-  const r = await api('/pnl?months=12');
+  const p = period('ganancias', 'meses12'), year = p.key === 'meses12';
+  const r = await api('/pnl?' + (year ? 'months=12' : periodQs(p)));
   const cur = r.months[0], prev = r.months[1] || {};
   const delta = (a, b) => (b ? `${a >= b ? '▲' : '▼'} ${Math.abs(Math.round(((a - b) / b) * 100))}% vs. mes anterior` : '');
-  const kpi = (l, v, sub = '', cls = '') => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+  const kpi = kpiCard, T = r.total;
   const money = (v) => (v ? fmt(v) : '—');
-  $('#view').innerHTML = `<div class="page-head"><div><h1>Ganancias y pérdidas</h1><div class="sub">Mes a mes, los últimos 12 meses. Ingresos: señas cobradas online, gift cards vendidas en la web y todo lo que entró por la caja. Egresos: lo que salió por la caja. El resultado también descuenta las comisiones de las asesoras.</div></div></div>
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Ganancias y pérdidas</h1><div class="sub">Ingresos: señas cobradas online, gift cards vendidas en la web y todo lo que entró por la caja. Egresos: lo que salió por la caja. El resultado también descuenta las comisiones de las asesoras.</div></div></div><div id="period"></div>
     <div class="grid g4" style="margin-bottom:14px">
-      ${kpi(`Resultado · ${monthName(cur.month)}`, fmt(cur.result), delta(cur.result, prev.result), 'accent')}
+      ${year ? `      ${kpi(`Resultado · ${monthName(cur.month)}`, fmt(cur.result), delta(cur.result, prev.result), 'accent')}
       ${kpi('Ingresos del mes', fmt(cur.income), delta(cur.income, prev.income))}
       ${kpi('Egresos del mes', fmt(cur.expenses), cur.commissions ? `+ ${fmt(cur.commissions)} de comisiones` : '')}
-      ${kpi('Turnos realizados', cur.bookings, `${cur.clients} clientas · ${cur.booked} por venir`)}
+      ${kpi('Turnos realizados', cur.bookings, `${cur.clients} clientas · ${cur.booked} por venir`)}` : `
+      ${kpi('Resultado del período', fmt(T.result), '', 'accent')}
+      ${kpi('Ingresos', fmt(T.income))}
+      ${kpi('Egresos', fmt(T.expenses), T.commissions ? `+ ${fmt(T.commissions)} de comisiones` : '')}
+      ${kpi('Turnos realizados', T.bookings, `${T.clients} clienta${T.clients === 1 ? '' : 's'} · ${T.booked} por venir`)}`}
     </div>
     <div class="card tablewrap"><table class="pnl"><tr><th>Mes</th><th class="r">Turnos</th><th class="r">Total en turnos</th><th class="r">Clientas</th><th class="r">Ingresos totales</th><th class="r">Egresos totales</th><th class="r">Comisiones</th><th class="r">Resultado</th></tr>
-      ${r.months.map((m) => `<tr class="${m.month === r.current ? 'cur' : ''}"><td><b>${monthName(m.month)}</b>${m.month === r.current ? ' <span class="pill s-confirmed">En curso</span>' : ''}</td><td class="r n">${m.bookings || '—'}</td><td class="r n">${money(m.turnover)}</td><td class="r n">${m.clients || '—'}</td><td class="r n">${money(m.income)}</td><td class="r n">${money(m.expenses)}</td><td class="r n">${money(m.commissions)}</td><td class="r n ${m.result < 0 ? 'warn' : ''}"><b>${m.result ? fmt(m.result) : '—'}</b></td></tr>`).join('')}
-      <tr class="tot"><td><b>Total 12 meses</b></td><td class="r n"><b>${r.total.bookings}</b></td><td class="r n"><b>${fmt(r.total.turnover)}</b></td><td class="r n"><b>${r.total.clients}</b></td><td class="r n"><b>${fmt(r.total.income)}</b></td><td class="r n"><b>${fmt(r.total.expenses)}</b></td><td class="r n"><b>${fmt(r.total.commissions)}</b></td><td class="r n ${r.total.result < 0 ? 'warn' : ''}"><b>${fmt(r.total.result)}</b></td></tr></table></div>
-    <p class="small muted" style="margin-top:10px">Turnos y total en turnos: los realizados en el mes (precio de lista). Clientas: distintas que vinieron ese mes; en el total, distintas en los 12 meses. Para que los egresos estén completos, cargá los gastos en Caja y facturación.</p>`;
+      ${r.months.map((m) => `<tr class="${m.month === r.current ? 'cur' : ''}"><td><b>${monthName(m.month)}</b>${isMonth(m) ? '' : `<div class="small muted">${esc(periodLabel(m))}</div>`}${m.month === r.current ? ' <span class="pill s-confirmed">En curso</span>' : ''}</td><td class="r n">${m.bookings || '—'}</td><td class="r n">${money(m.turnover)}</td><td class="r n">${m.clients || '—'}</td><td class="r n">${money(m.income)}</td><td class="r n">${money(m.expenses)}</td><td class="r n">${money(m.commissions)}</td><td class="r n ${m.result < 0 ? 'warn' : ''}"><b>${m.result ? fmt(m.result) : '—'}</b></td></tr>`).join('')}
+      <tr class="tot"><td><b>${year ? 'Total 12 meses' : 'Total del período'}</b></td><td class="r n"><b>${r.total.bookings}</b></td><td class="r n"><b>${fmt(r.total.turnover)}</b></td><td class="r n"><b>${r.total.clients}</b></td><td class="r n"><b>${fmt(r.total.income)}</b></td><td class="r n"><b>${fmt(r.total.expenses)}</b></td><td class="r n"><b>${fmt(r.total.commissions)}</b></td><td class="r n ${r.total.result < 0 ? 'warn' : ''}"><b>${fmt(r.total.result)}</b></td></tr></table></div>
+    <p class="small muted" style="margin-top:10px">Turnos y total en turnos: los realizados en el mes (precio de lista). Clientas: distintas que vinieron ese mes; en el total, distintas en todo el período.${r.partial ? ' Si el período no toma un mes entero, el básico de las asesoras se cuenta proporcional a los días.' : ''} Para que los egresos estén completos, cargá los gastos en Caja y facturación.</p>`;
+  mountPeriod('ganancias', 'meses12', { presets: ['meses12', 'hoy', 'semana', 'ult7', 'mes', 'mesant'] }, viewPnl);
 }
 
 // ── Embudo de reservas ───────────────────────────────────
-const fnl = { days: 30, canal: '' };
+const fnl = { canal: '' };
 async function viewFunnel() {
-  const r = await api(`/embudo?days=${fnl.days}${fnl.canal ? `&canal=${fnl.canal}` : ''}`);
+  const r = await api(`/embudo?${periodQs(period('embudo', 'ult30'))}${fnl.canal ? `&canal=${fnl.canal}` : ''}`);
   const pct = (n) => (r.total ? `${Math.round((n / r.total) * 100)}%` : '—');
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-fnl="${k}:${v}" aria-pressed="${String(fnl[k]) === String(v)}">${l}</button>`).join('')}</div>`;
   const kpi = (l, v, sub, cls = '') => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${num(v)}</div><div class="l">${sub}</div></div>`;
   const U = r.unpaid;
   $('#view').innerHTML = `<div class="page-head"><div><h1>Embudo de reservas</h1><div class="sub">Hasta dónde llegó cada persona que entró a reservar, y por qué no pudo.</div></div></div>
-    <div class="stats-filter" style="margin-bottom:14px">${seg('days', [[7, '7 días'], [30, '30 días'], [90, '90 días']])}${seg('canal', [['', 'Todos'], ['Meta', 'Meta'], ['Google', 'Google'], ['Otro', 'Otros']])}</div>
+    <div id="period"></div>
+    <div class="stats-filter" style="margin-bottom:14px">${seg('canal', [['', 'Todos'], ['Meta', 'Meta'], ['Google', 'Google'], ['Otro', 'Otros']])}</div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi('Quisieron agendar y no confirmaron', r.wanted, 'buscaron día y horario', 'accent')}
       ${kpi('Tuvieron un problema', r.blocked, 'ver los motivos abajo')}
@@ -321,29 +455,34 @@ async function viewFunnel() {
         ${r.campaigns.map((c) => `<tr><td>${esc(c.name || 'Sin nombre de campaña')}<div class="small muted">${esc(c.canal)}</div></td><td class="r n">${num(c.visits)}</td><td class="r n">${num(c.searched)}</td><td class="r n">${num(c.tried)}</td><td class="r n">${num(c.blocked)}</td><td class="r n">${num(c.booked)}</td><td class="r n"><b>${num(c.confirmed)}</b></td></tr>`).join('')}</table></div>` : '<div class="card" style="margin-bottom:14px"><p class="muted">Todavía no hay visitas medidas en este período. Los pasos se cuentan desde que se publicó esta sección.</p></div>'}
     <div class="card tablewrap"><h2>Reservaron y no pagaron la seña</h2>${U.list.length ? `<table>${U.list.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}<div class="small muted">${esc(b.phone)}</div></td><td>${esc(b.service)}<div class="small muted">${shortWhen(b.start)}</div></td><td class="r small muted">Reservó el ${at(b.created_at)}</td></tr>`).join('')}</table>${U.total > U.list.length ? `<p class="small muted" style="margin-top:8px">Se muestran las últimas ${U.list.length} de ${num(U.total)}.</p>` : ''}` : '<p class="muted">Ninguna reserva venció sin seña en este período.</p>'}</div>
     <p class="small muted" style="margin-top:10px">Cada persona se cuenta una vez por día y por navegador, sin guardar sus datos. El nombre de la campaña sale del utm_campaign del anuncio.</p>`;
-  $$('[data-fnl]').forEach((b) => (b.onclick = () => { const [k, v] = b.dataset.fnl.split(':'); fnl[k] = k === 'days' ? Number(v) : v; viewFunnel().catch((e) => toast(e.message, true)); }));
+  mountPeriod('embudo', 'ult30', { presets: ['hoy', 'ayer', 'ult7', 'ult30', 'ult90', 'mes', 'mesant'] }, viewFunnel);
+  $$('[data-fnl]').forEach((b) => (b.onclick = () => { const [k, v] = b.dataset.fnl.split(':'); fnl[k] = v; viewFunnel().catch((e) => toast(e.message, true)); }));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 
 // ── Resumen ──────────────────────────────────────────────
 async function viewDashboard() {
-  const d = await api('/dashboard');
+  const per = period('resumen', 'ult30');
+  const d = await api('/dashboard?' + periodQs(per)), P = d.period, todays = d.todays.filter((b) => b.status !== 'cancelled').length;
   attention = d.attention.length + (d.transfers?.length || 0); renderNav('resumen');
   $('#view').innerHTML = `
     <div class="page-head"><div><h1>Resumen</h1><div class="sub">${esc(capF(longDay(d.today)))}</div></div><div class="actions"><a class="btn primary" href="#agenda">Ver la agenda</a></div></div>
     ${d.mp_missing ? '<div class="notice">Ninguna asesora tiene <b>Mercado Pago</b> cargado: las señas solo se pueden pagar por transferencia. Cargalo en Asesoras de belleza → la ficha → Cobro de señas.</div>' : ''}
     ${d.transfers?.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--warn)"><h2>Transferencias por verificar</h2><table>${d.transfers.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)} · ${shortWhen(b.start)}</td><td class="r n">${fmt(b.deposit_due)}</td><td>${b.transfer_notified ? '<span class="pill s-confirmed">Avisó que transfirió</span>' : '<span class="pill s-pending_transfer">Sin aviso</span>'}</td></tr>`).join('')}</table><p class="small muted" style="margin-top:8px">Abrí cada una para confirmarla cuando veas la plata en la cuenta.</p></div>` : ''}
     ${d.attention.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--bad)"><h2>Para revisar</h2><table>${d.attention.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)} · ${shortWhen(b.start)}</td><td>${b.status === 'attention' ? 'Pagó la seña fuera de término y el horario estaba ocupado' : `Cancelado con seña de ${fmt(b.deposit_paid)}: devolver o pasar a otra fecha`}</td></tr>`).join('')}</table></div>` : ''}
+    <div class="card" style="margin-bottom:14px"><div class="day-head"><h2>Hoy</h2><span class="small muted">${num(todays)} turno${todays === 1 ? '' : 's'} hoy · ${num(d.week)} en los próximos 7 días${d.pending ? ` · ${num(d.pending)} esperando que paguen la seña` : ''}</span></div>${d.todays.length ? `<div class="tablewrap"><table>${d.todays.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${b.start.slice(11)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)}</td><td>${pill(b.status)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No hay turnos hoy.</p>'}</div>
+    <div id="period"></div>
     <div class="grid g4">
-      <div class="card kpi accent"><div class="l">Turnos hoy</div><div class="v">${num(d.todays.filter((b) => b.status !== 'cancelled').length)}</div><div class="l">${num(d.week)} en los próximos 7 días</div></div>
-      <div class="card kpi"><div class="l">Señas cobradas · 30 días</div><div class="v">${fmt(d.deposits30)}</div><div class="l">${num(d.bookings30)} turnos reservados</div></div>
-      <div class="card kpi"><div class="l">Gift cards vendidas · 30 días</div><div class="v">${fmt(d.gifts30)}</div><div class="l">${num(d.giftActive)} activas</div></div>
-      <div class="card kpi"><div class="l">Saldo en gift cards</div><div class="v">${fmt(d.giftBalance)}</div><div class="l">por usar</div></div>
+      <div class="card kpi accent"><div class="l">Ingresos</div><div class="v">${fmt(P.income)}</div><div class="l">${P.expenses ? `egresos ${fmt(P.expenses)} · neto ${fmt(P.income - P.expenses)}` : 'online y en la caja'}</div></div>
+      <div class="card kpi"><div class="l">Turnos</div><div class="v">${num(P.bookings)}</div><div class="l">${num(P.completed)} realizado${P.completed === 1 ? '' : 's'} · ${num(P.cancelled)} cancelado${P.cancelled === 1 ? '' : 's'} o no vino</div></div>
+      <div class="card kpi"><div class="l">Señas cobradas</div><div class="v">${fmt(P.deposits)}</div><div class="l">${num(P.reserved)} reserva${P.reserved === 1 ? '' : 's'} hecha${P.reserved === 1 ? '' : 's'} en el período</div></div>
+      <div class="card kpi"><div class="l">Gift cards vendidas</div><div class="v">${fmt(P.gifts)}</div><div class="l">${num(d.giftActive)} activas hoy · ${fmt(d.giftBalance)} por usar</div></div>
     </div>
-    <div class="grid g2" style="margin-top:14px">
-      <div class="card"><h2>Hoy</h2>${d.todays.length ? `<table>${d.todays.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${b.start.slice(11)}</td><td>${esc(b.name)}</td><td>${esc(b.service_name)}</td><td>${pill(b.status)}</td></tr>`).join('')}</table>` : '<p class="muted">No hay turnos hoy.</p>'}</div>
-      <div class="card"><h2>Lo más reservado · 30 días</h2>${d.top.length ? `<table>${d.top.map(([n, c]) => `<tr><td>${esc(n)}</td><td class="r n">${c}</td></tr>`).join('')}</table>` : '<p class="muted">Todavía no hay reservas.</p>'}${d.pending ? `<p class="small muted" style="margin-top:10px">${d.pending} reserva${d.pending > 1 ? 's' : ''} esperando que paguen la seña.</p>` : ''}</div>
-    </div>`;
+    <div class="card" style="margin-top:14px"><h2>Servicios más pedidos en el período</h2>${P.top.length ? `<table>${P.top.map(([n, c]) => `<tr><td>${esc(n)}</td><td class="r n">${c}</td></tr>`).join('')}</table>` : '<p class="muted">No hay turnos en este período.</p>'}
+      <div class="actions" style="margin-top:12px"><button class="btn sm" id="dTurnos">Ver los turnos del período</button><button class="btn sm" id="dCaja">Ver la caja del período</button></div></div>`;
+  mountPeriod('resumen', 'ult30', { presets: ['hoy', 'ayer', 'semana', 'ult7', 'ult30', 'mes', 'mesant'] }, viewDashboard);
+  $('#dTurnos').onclick = () => { PERIODS.turnos = { from: per.from, to: per.to }; navTo('turnos'); };
+  $('#dCaja').onclick = () => navTo('caja/' + periodHash(per));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 
@@ -352,22 +491,25 @@ let PROS_CACHE = null;
 async function prosList() { if (!PROS_CACHE) { try { PROS_CACHE = (await api('/agenda?date=' + todayKey())).pros || []; } catch { PROS_CACHE = []; } } return PROS_CACHE; }
 async function viewBookings() {
   const pros = isPro() ? [] : await prosList();
-  $('#view').innerHTML = `<div class="page-head"><div><h1>${isPro() ? 'Mis turnos' : 'Turnos'}</h1></div><div class="actions"><button class="btn primary" id="newBk">Cargar turno</button></div></div><div id="bkForm"></div>
+  $('#view').innerHTML = `<div class="page-head"><div><h1>${isPro() ? 'Mis turnos' : 'Turnos'}</h1></div><div class="actions"><button class="btn primary" id="newBk">Cargar turno</button></div></div><div id="bkForm"></div><div id="period"></div>
     <div class="toolbar"><input id="bq" placeholder="Buscar por nombre${isPro() ? '' : ', email, teléfono'} o código"><select id="bs"><option value="">Todos los estados</option>${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-      ${pros.length ? `<select id="bp"><option value="">Todas las asesoras</option>${pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>` : ''}
-      <select id="bw"><option value="next">Próximos</option><option value="past">Anteriores</option><option value="all">Todos</option></select></div><div id="blist"><p class="muted">Cargando…</p></div>`;
+      ${pros.length ? `<select id="bp"><option value="">Todas las asesoras</option>${pros.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>` : ''}</div><div id="blist"><p class="muted">Cargando…</p></div>`;
+  let lastQs = null;
   const load = async () => {
-    const w = $('#bw').value, t = todayKey();
-    const qs = new URLSearchParams({ q: $('#bq').value, status: $('#bs').value, pro: $('#bp')?.value || '', ...(w === 'next' ? { from: t, order: 'asc' } : w === 'past' ? { to: addDay(t, -1) } : {}) });
-    const r = await api('/bookings?' + qs);
-    $('#blist').innerHTML = r.bookings.length ? `<div class="card tablewrap"><table><tr><th>Código</th><th>Día y hora</th><th>Clienta</th><th>Servicio</th>${isPro() ? '' : '<th>Asesora</th>'}<th>Estado</th>${isPro() ? '<th class="r">Precio</th><th class="r">Tu comisión</th>' : '<th class="r">Precio</th><th class="r">Seña</th>'}</tr>
+    const p = period('turnos', 'proximos');
+    const qs = lastQs = new URLSearchParams({ q: $('#bq').value, status: $('#bs').value, pro: $('#bp')?.value || '', from: p.from, to: p.to, order: p.from ? 'asc' : 'desc' });
+    const r = await api('/bookings?' + qs), S = r.summary;
+    if (qs !== lastQs) return; // llegó tarde: ya se pidió otro filtro
+    $('#blist').innerHTML = r.bookings.length ? `<div class="sumline"><span><b>${num(S.active)}</b> turno${S.active === 1 ? '' : 's'}</span><span><b>${num(S.completed)}</b> realizado${S.completed === 1 ? '' : 's'}</span><span><b>${num(S.cancelled)}</b> cancelado${S.cancelled === 1 ? '' : 's'} o no vino</span><span><b>${fmt(S.price)}</b> en servicios</span>${isPro() ? `<span><b>${fmt(S.commission)}</b> de comisión</span>` : `<span><b>${fmt(S.deposits)}</b> en señas</span>`}</div>
+      <div class="card tablewrap"><table><tr><th>Código</th><th>Día y hora</th><th>Clienta</th><th>Servicio</th>${isPro() ? '' : '<th>Asesora</th>'}<th>Estado</th>${isPro() ? '<th class="r">Precio</th><th class="r">Tu comisión</th>' : '<th class="r">Precio</th><th class="r">Seña</th>'}</tr>
       ${r.bookings.map((b) => `<tr class="click" data-href="turno/${b.id}"><td>${esc(b.code)}</td><td class="n">${shortWhen(b.start)}</td><td>${esc(b.name)}<div class="small muted">${esc(b.phone)}</div></td><td>${esc(b.service_name)}${b.group ? ' <span class="pill" title="Reservado junto con otro servicio">+</span>' : ''}</td>${isPro() ? '' : `<td>${esc(b.pro_name || '—')}</td>`}<td>${pill(b.status)}${b.refund_pending ? ' <span class="pill s-attention">Devolver seña</span>' : ''}</td>
-        ${isPro() ? `<td class="r n">${b.price ? fmt(b.price) : '—'}</td><td class="r n">${['cancelled', 'no_show'].includes(b.status) ? '—' : fmt(b.commission)}</td>` : `<td class="r n">${b.price ? fmt(b.price) : '—'}</td><td class="r n">${b.deposit_paid ? fmt(b.deposit_paid) : '—'}${b.pay_method_label && b.deposit_paid ? `<div class="small muted">${esc(b.pay_method_label)}</div>` : ''}</td>`}</tr>`).join('')}</table></div>` : '<div class="empty card">No hay turnos con ese filtro.</div>';
+        ${isPro() ? `<td class="r n">${b.price ? fmt(b.price) : '—'}</td><td class="r n">${['cancelled', 'no_show'].includes(b.status) ? '—' : fmt(b.commission)}</td>` : `<td class="r n">${b.price ? fmt(b.price) : '—'}</td><td class="r n">${b.deposit_paid ? fmt(b.deposit_paid) : '—'}${b.pay_method_label && b.deposit_paid ? `<div class="small muted">${esc(b.pay_method_label)}</div>` : ''}</td>`}</tr>`).join('')}</table></div>${S.total > r.bookings.length ? `<p class="small muted" style="margin-top:8px">Se muestran ${r.bookings.length} de ${num(S.total)}. Los totales cuentan todos.</p>` : ''}` : '<div class="empty card">No hay turnos con ese filtro.</div>';
     $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   };
   let t; $('#bq').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
-  $('#bs').onchange = load; $('#bw').onchange = load; if ($('#bp')) $('#bp').onchange = load;
+  $('#bs').onchange = load; if ($('#bp')) $('#bp').onchange = load;
   $('#newBk').onclick = () => openManualBooking($('#bkForm'));
+  mountPeriod('turnos', 'proximos', { presets: ['proximos', 'hoy', 'semana', 'prox7', 'mes', 'mesant', 'anteriores', 'todo'], open: true, keep: true }, load);
   load();
 }
 const historyList = (b) => `<ul class="history">${b.history.map((h) => `<li><span>${at(h.at)}</span><span>${esc(h.text)}</span></li>`).join('') || '<li class="muted">Sin movimientos.</li>'}</ul>`;
@@ -496,6 +638,7 @@ async function viewClients() {
       <div class="row"><label class="fl"><span>Nombre y apellido</span><input id="nc_name" autocomplete="off"></label><label class="fl"><span>Celular</span><input id="nc_phone" inputmode="tel"></label><label class="fl"><span>Correo</span><input id="nc_email" type="email"></label></div>
       <div class="row"><label class="fl"><span>Cumpleaños</span><input id="nc_bd" type="date"></label><label class="fl"><span>Dónde vive</span><input id="nc_addr" placeholder="Barrio o localidad (ej.: Centro, City Bell)"></label></div>
       <p class="err" id="ncErr"></p><div class="actions"><button class="btn primary" id="ncSave">Guardar clienta</button><button class="btn" id="ncCancel">Cancelar</button></div></div>
+    <div id="period"></div>
     <div class="grid g4" id="csum" style="margin-bottom:14px"></div>
     <div class="toolbar"><input id="cq" placeholder="Buscar por nombre, email, celular o etiqueta" value="${esc(cState.q)}">
       <select id="cseg"><option value="">Todas</option><option value="loyal">Frecuentes (3+ visitas)</option><option value="new">Nuevas (0–1 visita)</option><option value="inactive">Sin venir hace 60+ días</option><option value="birthday">Cumplen este mes</option></select>
@@ -511,16 +654,18 @@ async function viewClients() {
     catch (err) { $('#ncErr').textContent = err.data?.errors ? Object.values(err.data.errors).filter(Boolean).join(' ') : err.message; e.target.disabled = false; }
   });
   const load = async () => {
-    const r = await api('/clients?' + new URLSearchParams(cState));
+    const p = period('clientas', 'todo');
+    const r = await api('/clients?' + new URLSearchParams({ ...cState, from: p.from, to: p.to }));
     const tagSel = $('#ctag'); if (tagSel.options.length === 1) { tagSel.innerHTML += r.tags.map((t) => `<option>${esc(t)}</option>`).join(''); tagSel.value = cState.tag; }
-    const S = r.summary;
-    $('#csum').innerHTML = `<div class="card kpi accent"><div class="l">Clientas</div><div class="v">${S.total}</div></div><div class="card kpi"><div class="l">Volvieron 2+ veces</div><div class="v">${S.returning}</div></div><div class="card kpi"><div class="l">Con cuenta en la web</div><div class="v">${S.withAccount}</div></div><div class="card kpi"><div class="l">Sin venir hace 60+ días</div><div class="v">${S.inactive}</div></div>`;
+    const S = r.summary, Q = r.period;
+    $('#csum').innerHTML = Q ? kpiCard('Clientas en el período', num(Q.clients), 'con turnos esos días', 'accent') + kpiCard('Nuevas', num(Q.news), 'su primera visita fue en el período') + kpiCard('Visitas', num(Q.visits), 'turnos realizados') + kpiCard('Gastado', fmt(Q.spent), 'en turnos realizados') : `<div class="card kpi accent"><div class="l">Clientas</div><div class="v">${S.total}</div></div><div class="card kpi"><div class="l">Volvieron 2+ veces</div><div class="v">${S.returning}</div></div><div class="card kpi"><div class="l">Con cuenta en la web</div><div class="v">${S.withAccount}</div></div><div class="card kpi"><div class="l">Sin venir hace 60+ días</div><div class="v">${S.inactive}</div></div>`;
     $('#clist').innerHTML = r.clients.length ? `<div class="card tablewrap"><table><tr><th>Clienta</th><th>Contacto</th><th>Dónde vive</th><th>Lo que más se hace</th><th class="r">Visitas</th><th class="r">Gastado</th><th>Última visita</th><th>Próximo turno</th></tr>
       ${r.clients.map((c) => `<tr class="click" data-href="clienta/${encodeURIComponent(c.key)}"><td><b>${esc(c.name)}</b>${c.account ? ' <span class="pill s-active">Con cuenta</span>' : ''}${c.tags.map((t) => ` <span class="pill">${esc(t)}</span>`).join('')}${c.hasNotes ? ' <span class="small muted" title="Tiene notas">✎</span>' : ''}${c.photos ? ` <span class="small muted" title="Fotos de antes y después">📷 ${c.photos}</span>` : ''}</td><td>${esc(c.phone)}<div class="small muted">${esc(c.email)}</div></td><td>${esc(c.address || '—')}</td><td>${esc(c.top)}</td><td class="r n">${c.visits}</td><td class="r n">${c.spent ? fmt(c.spent) : '—'}</td><td class="n">${c.last ? `${dateOnly(c.last)}<div class="small muted">${daysAgo(c.last)}</div>` : '<span class="muted">—</span>'}</td><td class="n">${c.next ? shortWhen(c.next) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table></div>
-      <p class="small muted" style="margin-top:8px">${r.clients.length} de ${r.total} clientas</p>` : '<div class="empty card">No hay clientas con ese filtro.</div>';
+      <p class="small muted" style="margin-top:8px">${r.clients.length} de ${r.total} clientas${Q ? '. Visitas, gasto y última visita son los del período elegido' : ''}</p>` : '<div class="empty card">No hay clientas con ese filtro.</div>';
     $$('#clist tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   };
   let t; $('#cq').oninput = () => { clearTimeout(t); t = setTimeout(() => { cState.q = $('#cq').value; load(); }, 250); };
+  mountPeriod('clientas', 'todo', { presets: LIST_PRESETS, open: true, keep: true }, load);
   $('#cseg').onchange = (e) => { cState.segment = e.target.value; load(); };
   $('#ctag').onchange = (e) => { cState.tag = e.target.value; load(); };
   $('#csort').onchange = (e) => { cState.sort = e.target.value; load(); };
@@ -839,15 +984,17 @@ async function viewHours() {
 async function viewGifts() {
   const svcs = await services();
   $('#view').innerHTML = `<div class="page-head"><div><h1>Gift cards</h1></div><div class="actions"><button class="btn primary" id="gNew">Emitir gift card</button></div></div>
-    <div id="gForm"></div>
+    <div id="gForm"></div><div id="period"></div>
     <div class="toolbar"><input id="gq" placeholder="Buscar por código o nombre"><select id="gs"><option value="">Todas</option>${Object.entries(GSTATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div><div id="glist"></div>`;
   const load = async () => {
-    const r = await api('/giftcards?' + new URLSearchParams({ q: $('#gq').value, status: $('#gs').value }));
-    $('#glist').innerHTML = r.giftcards.length ? `<div class="card tablewrap"><table><tr><th>Código</th><th>Compró</th><th>Para</th><th>Estado</th><th class="r">Valor</th><th class="r">Saldo</th><th>Vence</th></tr>
-      ${r.giftcards.map((g) => `<tr class="click" data-href="giftcard/${g.id}"><td><code>${esc(g.code)}</code></td><td>${esc(g.buyer_name)}<div class="small muted">${esc(g.buyer_email)}</div></td><td>${esc(g.to_name)}</td><td>${pill(g.status, GSTATUS)}</td><td class="r n">${esc(g.service_name || fmt(g.amount))}</td><td class="r n">${fmt(g.balance)}</td><td class="n">${g.expires_at ? new Date(g.expires_at).toLocaleDateString('es-AR') : '—'}</td></tr>`).join('')}</table></div>` : '<div class="empty card">Todavía no hay gift cards.</div>';
+    const p = period('giftcards', 'todo');
+    const r = await api('/giftcards?' + new URLSearchParams({ q: $('#gq').value, status: $('#gs').value, from: p.from, to: p.to })), S = r.summary;
+    $('#glist').innerHTML = r.giftcards.length ? `<div class="sumline"><span><b>${num(S.sold)}</b> vendida${S.sold === 1 ? '' : 's'}</span><span><b>${fmt(S.amount)}</b> en total</span><span><b>${fmt(S.balance)}</b> por usar</span></div><div class="card tablewrap"><table><tr><th>Código</th><th>Fecha</th><th>Compró</th><th>Para</th><th>Estado</th><th class="r">Valor</th><th class="r">Saldo</th><th>Vence</th></tr>
+      ${r.giftcards.map((g) => `<tr class="click" data-href="giftcard/${g.id}"><td><code>${esc(g.code)}</code></td><td class="n">${at(g.paid_at || g.created_at).slice(0, 5)}</td><td>${esc(g.buyer_name)}<div class="small muted">${esc(g.buyer_email)}</div></td><td>${esc(g.to_name)}</td><td>${pill(g.status, GSTATUS)}</td><td class="r n">${esc(g.service_name || fmt(g.amount))}</td><td class="r n">${fmt(g.balance)}</td><td class="n">${g.expires_at ? new Date(g.expires_at).toLocaleDateString('es-AR') : '—'}</td></tr>`).join('')}</table></div>` : '<div class="empty card">No hay gift cards con ese filtro.</div>';
     $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   };
   let t; $('#gq').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
+  mountPeriod('giftcards', 'todo', { presets: LIST_PRESETS, open: true, keep: true }, load);
   $('#gs').onchange = load; load();
   $('#gNew').onclick = () => {
     $('#gForm').innerHTML = `<div class="card form" style="margin-bottom:14px"><h2>Emitir gift card (venta en la casa)</h2>
@@ -881,7 +1028,7 @@ async function viewGift(id) {
 
 // ── Eventos ──────────────────────────────────────────────
 async function viewEvents(editId = null) {
-  const r = await api('/events');
+  const r = await api('/events?' + periodQs(period('eventos', 'todo')));
   const ed = editId === 'new' ? { title: '', date: todayKey(), from: '', to: '', price: '', description: '', active: true } : r.events.find((e) => e.id === editId);
   $('#view').innerHTML = `<div class="page-head"><div><h1>Eventos y talleres</h1><div class="sub">Los próximos se muestran en la web, en la sección Cafetería &amp; eventos. Se reservan por WhatsApp.</div></div><div class="actions"><button class="btn primary" id="evNew">Nuevo evento</button></div></div>
     ${ed ? `<div class="card form" style="margin-bottom:14px"><h2>${ed.id ? 'Editar' : 'Nuevo'} evento</h2>
@@ -890,7 +1037,9 @@ async function viewEvents(editId = null) {
       <label class="fl"><span>Descripción</span><textarea id="vDs" rows="3">${esc(ed.description)}</textarea></label>
       <label class="check"><input type="checkbox" id="vA" ${ed.active ? 'checked' : ''}> Publicado</label><p class="err" id="vErr"></p>
       <div class="actions"><button class="btn primary" id="vSave">Guardar</button><button class="btn" id="vCancel">Cancelar</button>${ed.id ? '<button class="btn danger" id="vDel">Borrar</button>' : ''}</div></div>` : ''}
+    <div id="period"></div>
     ${r.events.length ? `<div class="card tablewrap"><table><tr><th>Fecha</th><th>Evento</th><th>Horario</th><th class="r">Valor</th><th></th></tr>${r.events.map((e) => `<tr class="click" data-ev="${e.id}"><td class="n">${e.date.split('-').reverse().join('/')}</td><td>${esc(e.title)}</td><td>${e.from ? `${e.from}${e.to ? ` a ${e.to}` : ''}` : ''}</td><td class="r n">${e.price ? fmt(e.price) : ''}</td><td>${e.active ? '' : '<span class="pill">Oculto</span>'}</td></tr>`).join('')}</table></div>` : '<div class="empty card">Todavía no cargaste eventos. Por ejemplo: talleres de tarot, skincare, cerámica o meriendas.</div>'}`;
+  mountPeriod('eventos', 'todo', { presets: ['todo', 'proximos', 'anteriores', 'mes', 'mesant'], open: true }, viewEvents);
   $('#evNew').onclick = () => viewEvents('new');
   $$('[data-ev]').forEach((tr) => (tr.onclick = () => viewEvents(Number(tr.dataset.ev))));
   if (!ed) return;
@@ -905,7 +1054,7 @@ async function viewEvents(editId = null) {
 // ── Emails ───────────────────────────────────────────────
 let mailTab = 'plantillas', mailSel = 'booking_confirmed', mailTo = '';
 async function viewEmails() {
-  const [T, L] = await Promise.all([api('/emails/templates'), api('/emails')]);
+  const [T, L] = await Promise.all([api('/emails/templates'), api('/emails?' + periodQs(period('emails', 'todo')))]);
   const E = T.settings;
   const cur = T.templates.find((t) => t.key === mailSel) || T.templates[0];
   mailSel = cur.key;
@@ -935,7 +1084,7 @@ async function viewEmails() {
         <iframe class="mail-frame" id="pv" sandbox="" title="Vista previa del email" style="width:100%;height:720px;border:1px solid var(--line);border-radius:8px;background:#f4efe6"></iframe>
       </div></div>`;
   } else if (mailTab === 'enviados') {
-    body = `${smtpNote}<div class="grid g2"><div class="card"><div class="mail-list">${L.emails.length ? L.emails.map((m) => `<button class="mail-row" data-mail="${m.id}" style="grid-template-columns:1fr auto;text-align:left"><span><span class="ml-t">${esc(m.subject)}</span><span class="ml-s">${esc(L.templates[m.template]?.label || m.template)} · ${esc(m.to)} · ${at(m.at)}</span></span><span class="pill ${m.status === 'enviado' ? 's-confirmed' : m.status === 'error' ? 's-attention' : ''}">${esc(m.status)}</span></button>`).join('') : '<p class="muted">Todavía no se mandó ningún email.</p>'}</div></div><div class="card" id="mailView"><p class="muted">Elegí un email para verlo.</p></div></div>`;
+    body = `${smtpNote}<div id="period"></div><div class="grid g2"><div class="card"><div class="mail-list">${L.emails.length ? L.emails.map((m) => `<button class="mail-row" data-mail="${m.id}" style="grid-template-columns:1fr auto;text-align:left"><span><span class="ml-t">${esc(m.subject)}</span><span class="ml-s">${esc(L.templates[m.template]?.label || m.template)} · ${esc(m.to)} · ${at(m.at)}</span></span><span class="pill ${m.status === 'enviado' ? 's-confirmed' : m.status === 'error' ? 's-attention' : ''}">${esc(m.status)}</span></button>`).join('') : '<p class="muted">No hay emails enviados en estas fechas.</p>'}</div></div><div class="card" id="mailView"><p class="muted">Elegí un email para verlo.</p></div></div>`;
   } else {
     body = `<div class="card form" style="max-width:720px"><h2>Cuándo y a quién</h2>
       <label class="fl"><span>Emails del equipo (avisos de turnos, cancelaciones, gift cards y agenda diaria)</span><input id="sStaff" value="${esc(T.staffTo)}" placeholder="turnos@casasamadhi.com.ar, otra@…"><span class="help">Separalos con coma.</span></label>
@@ -970,6 +1119,7 @@ async function viewEmails() {
     $('#tOne').onclick = () => test(cur.key);
     $('#tAll').onclick = () => test('all');
   } else if (mailTab === 'enviados') {
+    mountPeriod('emails', 'todo', { presets: LIST_PRESETS, open: true }, viewEmails);
     $$('[data-mail]').forEach((b) => (b.onclick = async () => { const { email: m } = await api('/emails/' + b.dataset.mail); $('#mailView').innerHTML = `<h2>${esc(m.subject)}</h2><p class="small muted">Para ${esc(m.to)} · ${at(m.at)} · ${esc(m.status)}${m.error ? ` · ${esc(m.error)}` : ''}</p><iframe class="mail-frame" sandbox="" title="Vista del email" style="width:100%;height:720px;border:1px solid var(--line);border-radius:8px"></iframe>`; $('#mailView iframe').srcdoc = m.html; }));
   } else {
     $('#sSave')?.addEventListener('click', async () => {
@@ -978,9 +1128,10 @@ async function viewEmails() {
   }
 }
 async function viewWithdrawals() {
-  const r = await api('/withdrawals');
-  $('#view').innerHTML = `<div class="page-head"><div><h1>Arrepentimientos</h1><div class="sub">Pedidos hechos con el Botón de arrepentimiento. Respondé dentro de las 48 horas hábiles.</div></div></div>
-    ${r.withdrawals.length ? `<div class="card tablewrap"><table><tr><th>Código</th><th>Fecha</th><th>Nombre</th><th>Turno / gift card</th><th>Motivo</th><th>Estado</th></tr>${r.withdrawals.map((w) => `<tr><td><code>${esc(w.code)}</code></td><td class="n">${at(w.created_at)}</td><td>${esc(w.name)}<div class="small muted">${esc(w.email)}</div></td><td>${esc(w.ref)}</td><td>${esc(w.reason)}</td><td><select data-w="${w.id}">${['nuevo', 'en curso', 'resuelto'].map((s) => `<option ${s === w.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</table></div>` : '<div class="empty card">No hay pedidos.</div>'}`;
+  const r = await api('/withdrawals?' + periodQs(period('arrepentimientos', 'todo')));
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Arrepentimientos</h1><div class="sub">Pedidos hechos con el Botón de arrepentimiento. Respondé dentro de las 48 horas hábiles.</div></div></div><div id="period"></div>
+    ${r.withdrawals.length ? `<div class="card tablewrap"><table><tr><th>Código</th><th>Fecha</th><th>Nombre</th><th>Turno / gift card</th><th>Motivo</th><th>Estado</th></tr>${r.withdrawals.map((w) => `<tr><td><code>${esc(w.code)}</code></td><td class="n">${at(w.created_at)}</td><td>${esc(w.name)}<div class="small muted">${esc(w.email)}</div></td><td>${esc(w.ref)}</td><td>${esc(w.reason)}</td><td><select data-w="${w.id}">${['nuevo', 'en curso', 'resuelto'].map((s) => `<option ${s === w.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</table></div>` : '<div class="empty card">No hay pedidos en estas fechas.</div>'}`;
+  mountPeriod('arrepentimientos', 'todo', { presets: LIST_PRESETS, open: true }, viewWithdrawals);
   $$('[data-w]').forEach((s) => (s.onchange = async () => { await api('/withdrawals/' + s.dataset.w, { method: 'PATCH', body: { status: s.value } }); toast('Actualizado'); }));
 }
 
@@ -1088,31 +1239,26 @@ async function viewUsers() {
 }
 
 // ── Asesoras (administración) ───────────────────────
-const monthKey = () => todayKey().slice(0, 7);
-const monthLabel = (m) => { const [y, mm] = m.split('-').map(Number); return `${MONTHS[mm - 1]} ${y}`; };
-const addMonth = (m, n) => { const [y, mm] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mm - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const payText = (p) => (p.type === 'basico_comision' ? `Básico ${fmt(p.base)} + ${p.percent}% de comisión` : `${p.percent}% de comisión`);
-let prosMonth = '';
 async function viewPros(editId = null) {
-  prosMonth = prosMonth || monthKey();
-  const r = await api('/pros?month=' + prosMonth);
+  const r = await api('/pros?' + periodQs(period('asesoras', 'mes')));
   const act = r.pros.filter((p) => p.active), off = r.pros.filter((p) => !p.active);
   const tot = act.reduce((a, p) => ({ total: a.total + p.month.total, projected: a.projected + p.month.projected, sales: a.sales + p.month.sales }), { total: 0, projected: 0, sales: 0 });
   $('#view').innerHTML = `<div class="page-head"><div><h1>Asesoras</h1><div class="sub">Quién hace cada servicio, sus datos, cómo se le paga y cuánto lleva cobrado. Cada una entra con su usuario y ve solo sus turnos y sus comisiones.</div></div>
       <div class="actions"><button class="btn primary" id="pNew">Nueva asesora</button></div></div>
-    <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-m="${addMonth(prosMonth, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(prosMonth, 1)}">Mes siguiente →</button><span class="t">${esc(capF(monthLabel(prosMonth)))}</span></div>
+    <div id="period"></div>
     <div id="pEd"></div>
     <div class="grid g4" style="margin-bottom:14px">
       <div class="card kpi accent"><div class="l">Asesoras activas</div><div class="v">${act.length}</div></div>
-      <div class="card kpi"><div class="l">Servicios realizados · ${esc(monthLabel(prosMonth))}</div><div class="v">${fmt(tot.sales)}</div></div>
+      <div class="card kpi"><div class="l">Servicios realizados en el período</div><div class="v">${fmt(tot.sales)}</div></div>
       <div class="card kpi"><div class="l">A pagar por lo realizado</div><div class="v">${fmt(tot.total)}</div><div class="l">básicos + comisiones</div></div>
-      <div class="card kpi"><div class="l">Proyectado del mes</div><div class="v">${fmt(tot.projected)}</div><div class="l">con los turnos que faltan</div></div>
+      <div class="card kpi"><div class="l">Proyectado del período</div><div class="v">${fmt(tot.projected)}</div><div class="l">con los turnos que faltan</div></div>
     </div>
     ${r.pros.length ? `<div class="card tablewrap"><table><tr><th>Asesora</th><th>Servicios</th><th>Forma de pago</th><th class="r">Realizados</th><th class="r">Comisión ganada</th><th class="r">A cobrar</th><th class="r">Por venir</th></tr>
       ${[...act, ...off].map((p) => `<tr class="click" data-href="asesora/${p.id}"><td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill s-cancelled">De baja</span>'}${p.is_admin ? ' <span class="pill" title="También es administradora">Administradora</span>' : ''}${p.has_access ? '' : ' <span class="pill" title="No tiene usuario para entrar al panel">Sin acceso</span>'}${p.email ? '' : ' <span class="pill s-attention" title="Cargale un correo para que le lleguen sus turnos">Sin correo: no recibe avisos</span>'}<div class="small muted">${esc(p.specialty || p.phone || p.email)}</div></td>
         <td class="small">${esc(p.service_names.join(', ') || '—')}</td><td class="small">${esc(payText(p.pay))}</td><td class="r n">${p.month.done}</td><td class="r n">${fmt(p.month.earned)}</td><td class="r n"><b>${fmt(p.month.total)}</b></td><td class="r n">${p.month.next ? `${fmt(p.month.upcoming)}<div class="small muted">${p.month.next} turno${p.month.next === 1 ? '' : 's'}</div>` : '—'}</td></tr>`).join('')}</table></div>`
       : '<div class="empty card">Todavía no cargaste asesoras. Cuando las cargues con sus servicios, cada turno queda asignado a quien lo atiende y se calcula su comisión.</div>'}`;
-  $$('[data-m]').forEach((b) => (b.onclick = () => { prosMonth = b.dataset.m; viewPros(); }));
+  mountPeriod('asesoras', 'mes', { presets: PAY_PRESETS }, viewPros);
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   $('#pNew').onclick = () => proForm($('#pEd'), null, r);
   if (editId === 'new') proForm($('#pEd'), null, r);
@@ -1188,13 +1334,12 @@ function proForm(box, p, meta) {
   $('#pfCard').scrollIntoView({ block: 'start' });
 }
 async function viewPro(id) {
-  prosMonth = prosMonth || monthKey();
-  const d = await api(`/pros/${id}?month=${prosMonth}`);
+  const d = await api(`/pros/${id}?${periodQs(period('asesoras', 'mes'))}`);
   const p = d.pro, r = d.report;
   $('#view').innerHTML = `<div class="page-head"><div><a class="small" href="#asesoras">← Asesoras de belleza</a><div class="pro-title">${avatar(p, 'md')}<div><h1>${esc(p.name)}</h1><div class="actions" id="pPh" style="margin-top:6px"></div></div></div><div class="sub">${p.active ? '' : '<span class="pill s-cancelled">De baja</span> · '}${esc(p.specialty || 'Asesora')} · ${esc(payText(p.pay))}${p.has_access ? ` · entra como ${esc(p.email)}` : ' · sin acceso al panel'}${p.email ? ` · avisos a ${esc(p.email)}` : ' · <b>sin correo: no le llegan los avisos de sus turnos</b>'}</div></div>
       <div class="actions">${p.active ? '<button class="btn" id="pViewAs">Ver como asesora</button>' : ''}<button class="btn" id="pEdit">Editar</button><a class="btn" href="#turnos" id="pTurnos">Ver sus turnos</a><button class="btn danger" id="pDel">Borrar asesora</button></div></div>
     <div id="pEd"></div>
-    <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="t">${esc(capF(monthLabel(r.month)))}</span></div>
+    <div id="period"></div>
     ${commissionCards(r)}
     <div class="grid g2" style="margin-top:14px">
       <div class="card">${commissionTable(r, true)}</div>
@@ -1206,7 +1351,7 @@ async function viewPro(id) {
     <div id="schBox" style="margin-top:14px"></div>`;
   renderSchedule($('#schBox'), `/pros/${id}/schedule`, { self: false });
   photoButtons($('#pPh'), `/pros/${id}/photo`, !!p.photo, () => { PROS_CACHE = null; viewPro(id); });
-  $$('[data-m]').forEach((b) => (b.onclick = () => { prosMonth = b.dataset.m; viewPro(id); }));
+  mountPeriod('asesoras', 'mes', { presets: PAY_PRESETS }, () => viewPro(id));
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   $('#pEdit').onclick = () => proForm($('#pEd'), p, d);
   if ($('#pViewAs')) $('#pViewAs').onclick = async () => {
@@ -1222,30 +1367,32 @@ async function viewPro(id) {
 }
 function commissionCards(r) {
   return `<div class="grid g4">
-    <div class="card kpi accent"><div class="l">A cobrar por lo realizado</div><div class="v">${fmt(r.total)}</div><div class="l">${r.base ? `básico ${fmt(r.base)} + comisiones ${fmt(r.earned)}` : `${r.done} servicio${r.done === 1 ? '' : 's'} realizado${r.done === 1 ? '' : 's'}`}</div></div>
+    <div class="card kpi accent"><div class="l">A cobrar por lo realizado</div><div class="v">${fmt(r.total)}</div><div class="l">${r.base ? `básico ${fmt(r.base)}${r.base_partial ? ' (por los días)' : ''} + comisiones ${fmt(r.earned)}` : `${r.done} servicio${r.done === 1 ? '' : 's'} realizado${r.done === 1 ? '' : 's'}`}</div></div>
     <div class="card kpi"><div class="l">Comisiones ganadas</div><div class="v">${fmt(r.earned)}</div><div class="l">sobre ${fmt(r.sales)} en servicios</div></div>
-    <div class="card kpi"><div class="l">Por venir este mes</div><div class="v">${fmt(r.upcoming)}</div><div class="l">${r.next} turno${r.next === 1 ? '' : 's'} confirmado${r.next === 1 ? '' : 's'}</div></div>
+    <div class="card kpi"><div class="l">Por venir en el período</div><div class="v">${fmt(r.upcoming)}</div><div class="l">${r.next} turno${r.next === 1 ? '' : 's'} confirmado${r.next === 1 ? '' : 's'}</div></div>
     <div class="card kpi"><div class="l">Si se hacen todos</div><div class="v">${fmt(r.projected)}</div><div class="l">${esc(payText(r.pay))}</div></div>
   </div>`;
 }
 function commissionTable(r, links) {
-  return `<h2>Turnos de ${esc(monthLabel(r.month))}</h2>${r.rows.length ? `<div class="tablewrap"><table><tr><th>Día</th><th>Servicio</th><th>Clienta</th><th>Estado</th><th class="r">Precio</th><th class="r">Comisión</th></tr>
+  return `<h2>Turnos · ${esc(periodLabel(r))}</h2>${r.rows.length ? `<div class="tablewrap"><table><tr><th>Día</th><th>Servicio</th><th>Clienta</th><th>Estado</th><th class="r">Precio</th><th class="r">Comisión</th></tr>
     ${r.rows.map((x) => `<tr ${links ? `class="click" data-href="turno/${x.id}"` : ''}><td class="n">${shortWhen(x.start)}</td><td>${esc(x.service_name)}</td><td>${esc(x.client)}</td><td>${pill(x.status)}</td><td class="r n">${x.price ? fmt(x.price) : '—'}</td><td class="r n">${x.counts === 'none' ? '<span class="muted">—</span>' : `${fmt(x.commission)}<div class="small muted">${x.percent}%${x.counts === 'upcoming' ? ' · por venir' : ''}</div>`}</td></tr>`).join('')}
-    <tr><td colspan="5"><b>Total realizado</b></td><td class="r n"><b>${fmt(r.earned)}</b></td></tr>${r.base ? `<tr><td colspan="5">Básico del mes</td><td class="r n">${fmt(r.base)}</td></tr><tr><td colspan="5"><b>A cobrar</b></td><td class="r n"><b>${fmt(r.total)}</b></td></tr>` : ''}</table></div>
-    <p class="small muted" style="margin-top:8px">La comisión se calcula sobre el precio del servicio. Los cancelados y los que no vinieron no suman. Al realizarse, el turno guarda el porcentaje de ese momento.</p>` : '<p class="muted">No tiene turnos este mes.</p>'}`;
+    <tr><td colspan="5"><b>Total realizado</b></td><td class="r n"><b>${fmt(r.earned)}</b></td></tr>${r.base ? `<tr><td colspan="5">${r.base_partial ? 'Básico, proporcional a los días' : 'Básico'}</td><td class="r n">${fmt(r.base)}</td></tr><tr><td colspan="5"><b>A cobrar</b></td><td class="r n"><b>${fmt(r.total)}</b></td></tr>` : ''}</table></div>
+    <p class="small muted" style="margin-top:8px">La comisión se calcula sobre el precio del servicio. Los cancelados y los que no vinieron no suman. Al realizarse, el turno guarda el porcentaje de ese momento.</p>` : '<p class="muted">No hay turnos en este período.</p>'}`;
 }
 
 // ── Historial de cambios ─────────────────────────────────
 async function viewAudit() {
   const st = { user: '', q: '' };
-  $('#view').innerHTML = `<div class="page-head"><div><h1>Historial de cambios</h1><div class="sub">Todo lo que hace cada usuario del panel: turnos cargados, cancelados o movidos, transferencias confirmadas, precios, asesoras y configuración.</div></div></div>
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Historial de cambios</h1><div class="sub">Todo lo que hace cada usuario del panel: turnos cargados, cancelados o movidos, transferencias confirmadas, precios, asesoras y configuración.</div></div></div><div id="period"></div>
     <div class="toolbar"><select id="auU"><option value="">Todos los usuarios</option></select><input id="auQ" placeholder="Buscar (ej.: canceló, T-1042, precio)"></div><div id="auList"><p class="muted">Cargando…</p></div>`;
   const load = async () => {
-    const r = await api('/audit?' + new URLSearchParams(st));
+    const p = period('historial', 'todo');
+    const r = await api('/audit?' + new URLSearchParams({ ...st, from: p.from, to: p.to }));
     if ($('#auU').options.length === 1) { $('#auU').innerHTML += r.users.map((u) => `<option value="${u.id}">${esc(u.name)} · ${esc(u.role_label)}</option>`).join(''); $('#auU').value = st.user; }
     $('#auList').innerHTML = r.audit.length ? `<div class="card tablewrap"><table><tr><th>Cuándo</th><th>Quién</th><th>Qué hizo</th></tr>${r.audit.map((a) => `<tr ${a.booking_id ? `class="click" data-href="turno/${a.booking_id}"` : a.pro_id ? `class="click" data-href="asesora/${a.pro_id}"` : ''}><td class="n">${at(a.at)}</td><td><b>${esc(a.user)}</b><div class="small muted">${esc(a.role_label)}</div></td><td>${esc(a.action)}</td></tr>`).join('')}</table></div>` : '<div class="empty card">No hay cambios con ese filtro.</div>';
     $$('#auList tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
   };
+  mountPeriod('historial', 'todo', { presets: ['todo', 'hoy', 'ayer', 'semana', 'ult7', 'mes', 'mesant'], open: true, keep: true }, load);
   $('#auU').onchange = (e) => { st.user = e.target.value; load(); };
   let t; $('#auQ').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value; load(); }, 250); };
   load();
@@ -1253,11 +1400,13 @@ async function viewAudit() {
 
 // ── Vistas de la asesora ─────────────────────────────
 async function viewProHome() {
-  const d = await api('/dashboard');
+  const d = await api('/dashboard?' + periodQs(period('inicio', 'mes')));
   const m = d.month;
   $('#view').innerHTML = `<div class="page-head"><div><h1>Hola, ${esc((ME.name || '').split(' ')[0])}</h1><div class="sub">${esc(capF(longDay(d.today)))} · ${esc(payText(m.pay))}</div></div><div class="actions"><a class="btn primary" href="#agenda">Ver mi agenda</a></div></div>
-    ${commissionCards({ ...m, month: d.today.slice(0, 7) })}
+    <div id="period"></div>
+    ${commissionCards(m)}
     <div class="card" style="margin-top:14px"><h2>Tus próximos turnos</h2>${d.next.length ? `<div class="tablewrap"><table><tr><th>Día y hora</th><th>Servicio</th><th>Clienta</th><th>Estado</th><th class="r">Tu comisión</th></tr>${d.next.map((b) => `<tr class="click" data-href="turno/${b.id}"><td class="n">${shortWhen(b.start)}</td><td>${esc(b.service_name)}</td><td>${esc(b.name)}</td><td>${pill(b.status)}</td><td class="r n">${fmt(b.commission)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No tenés turnos por delante.</p>'}</div>`;
+  mountPeriod('inicio', 'mes', { presets: PAY_PRESETS }, viewProHome);
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 async function viewProServices() {
@@ -1265,19 +1414,18 @@ async function viewProServices() {
   $('#view').innerHTML = `<div class="page-head"><div><h1>Mis servicios</h1><div class="sub">Los servicios que atendés y lo que cobrás por cada uno · ${esc(payText(r.pay))}</div></div></div>
     ${r.services.length ? `<div class="card tablewrap"><table><tr><th>Servicio</th><th>Duración</th><th class="r">Precio</th><th class="r">Tu comisión</th></tr>${r.services.map((s) => `<tr><td>${esc(s.name)}<div class="small muted">${esc(r.categories.find((c) => c.key === s.category)?.name || '')}</div></td><td class="n">${s.duration ? `${s.duration} min` : '—'}</td><td class="r n">${s.price ? fmt(s.price) : 'Consultar'}</td><td class="r n"><b>${s.price ? fmt(s.commission) : '—'}</b></td></tr>`).join('')}</table></div>` : '<div class="empty card">Todavía no tenés servicios asignados. Hablá con administración.</div>'}`;
 }
-let comMonth = '';
 async function viewCommissions() {
-  comMonth = comMonth || monthKey();
-  const r = await api('/commissions?month=' + comMonth);
+  const r = await api('/commissions?' + periodQs(period('comisiones', 'mes')));
   $('#view').innerHTML = `<div class="page-head"><div><h1>Mis comisiones</h1><div class="sub">${esc(payText(r.pay))}</div></div></div>
-    <div class="daynav" style="margin-bottom:14px"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="t">${esc(capF(monthLabel(r.month)))}</span></div>
+    <div id="period"></div>
     ${commissionCards(r)}<div class="card" style="margin-top:14px">${commissionTable(r, true)}</div>`;
-  $$('[data-m]').forEach((b) => (b.onclick = () => { comMonth = b.dataset.m; viewCommissions(); }));
+  mountPeriod('comisiones', 'mes', { presets: PAY_PRESETS }, viewCommissions);
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 async function viewProActivity() {
-  const r = await api('/audit');
-  $('#view').innerHTML = `<div class="page-head"><div><h1>Mi actividad</h1><div class="sub">Lo que hiciste desde tu usuario. La administración ve este mismo registro.</div></div></div><div class="card">${auditList(r.audit)}</div>`;
+  const r = await api('/audit?' + periodQs(period('actividad', 'todo')));
+  $('#view').innerHTML = `<div class="page-head"><div><h1>Mi actividad</h1><div class="sub">Lo que hiciste desde tu usuario. La administración ve este mismo registro.</div></div></div><div id="period"></div><div class="card">${auditList(r.audit)}</div>`;
+  mountPeriod('actividad', 'todo', { presets: LIST_PRESETS, open: true }, viewProActivity);
 }
 
 // ── Mi perfil (cada asesora) ────────────────────────────
@@ -1299,10 +1447,8 @@ function photoButtons(box, url, has, done) {
 function setWhoami() {
   $('#whoami').innerHTML = ME.role === 'pro' ? `<a href="#perfil" class="who-link">${avatar(ME, 'sm')}<div>${esc(ME.name || ME.email)}<span>${esc(ME.role_label)}</span></div></a>` : `${esc(ME.name || ME.email)}<span>${esc(ME.role_label)}</span>`;
 }
-let profileMonth = '';
 async function viewMyProfile() {
-  profileMonth = profileMonth || monthKey();
-  const d = await api('/me/profile?month=' + profileMonth);
+  const d = await api('/me/profile?' + periodQs(period('perfil', 'mes')));
   const p = d.pro, r = d.report, b = p.bank || {};
   const dd = (v) => esc(v || '—');
   const bankTxt = b.alias || b.cbu ? `<dl class="kv"><dt>Alias</dt><dd>${dd(b.alias)}</dd><dt>CBU / CVU</dt><dd>${dd(b.cbu)}</dd><dt>Titular</dt><dd>${dd(b.holder)}</dd><dt>Banco</dt><dd>${dd(b.bank)}</dd><dt>CUIT</dt><dd>${dd(b.cuit)}</dd></dl>`
@@ -1313,7 +1459,7 @@ async function viewMyProfile() {
         <div class="actions" id="phBtns" style="margin-top:12px"></div></div>
       <div class="ph-kpis"><div><b>${d.next}</b><span>turno${d.next === 1 ? '' : 's'} por venir</span></div><div><b>${d.services.length}</b><span>servicio${d.services.length === 1 ? '' : 's'}</span></div><div><b>${esc(payText(p.pay))}</b><span>forma de pago</span></div></div>
     </div>
-    <div class="daynav" style="margin:14px 0"><button class="btn sm" data-m="${addMonth(r.month, -1)}">← Mes anterior</button><button class="btn sm" data-m="${monthKey()}">Este mes</button><button class="btn sm" data-m="${addMonth(r.month, 1)}">Mes siguiente →</button><span class="muted small" style="margin-left:6px">${esc(capF(monthLabel(r.month)))}</span></div>
+    <div id="period"></div>
     ${commissionCards(r)}
     <div class="grid g2" style="margin-top:14px">
       <div class="card"><h2>Mis datos</h2><dl class="kv"><dt>Email</dt><dd>${dd(p.email)}</dd><dt>Celular</dt><dd>${dd(p.phone)}</dd><dt>DNI</dt><dd>${dd(p.dni)}</dd><dt>CUIT / CUIL</dt><dd>${dd(p.cuit)}</dd><dt>Cumpleaños</dt><dd>${p.birthday ? dateOnly(p.birthday) : '—'}</dd><dt>Dirección</dt><dd>${dd(p.address)}</dd><dt>Alias para cobrar</dt><dd>${dd(p.alias)}</dd></dl>
@@ -1329,14 +1475,14 @@ async function viewMyProfile() {
       <div class="card"><h2>Accesos rápidos</h2><div class="actions"><a class="btn" href="#agenda">${isPro() ? 'Mi agenda' : 'Agenda'}</a>${isPro() ? '<a class="btn" href="#horarios">Mis días y horarios</a><a class="btn" href="#turnos">Mis turnos</a><a class="btn" href="#clientas">Mis clientas</a><a class="btn" href="#comisiones">Mis comisiones</a>' : `<a class="btn" href="#asesora/${p.id}">Mi ficha de asesora</a>`}</div></div>
     </div>`;
   if (!ME.viewing_as) photoButtons($('#phBtns'), '/me/photo', !!p.photo, (res) => { if (res.me) { ME = res.me; setWhoami(); } viewMyProfile(); });
-  $$('[data-m]').forEach((x) => (x.onclick = () => { profileMonth = x.dataset.m; viewMyProfile(); }));
+  mountPeriod('perfil', 'mes', { presets: PAY_PRESETS }, viewMyProfile);
   $$('tr[data-href]').forEach((tr) => (tr.onclick = () => navTo(tr.dataset.href)));
 }
 
 // ── Ver como asesora ─────────────────────────────────────
 /** Cambia el usuario con el que se ve el panel y vuelve a dibujar todo. */
 function switchUser(me, to) {
-  ME = me; SERVICES = null; PROS_CACHE = null; profileMonth = '';
+  ME = me; SERVICES = null; PROS_CACHE = null; PERIODS = {};
   setWhoami(); renderViewAs();
   if (currentHash() === to) route(); else navTo(to);
 }
