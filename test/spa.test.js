@@ -1179,7 +1179,7 @@ test('descuento por transferencia: precios, reserva, vuelta a Mercado Pago y pan
   const st = seedState(), env = makeEnv();
   const price = async () => (await call(st, env, 'GET', '/api/site')).services.find((s) => s.id === 1).price_transfer;
   assert.equal(await price(), null); // sin cuenta para recibir transferencias no se ofrece
-  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi' });
+  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi', transferDiscount: 10 });
   const site = await call(st, env, 'GET', '/api/site');
   assert.equal(site.booking.pay.transferDiscount, 10);
   assert.ok(site.services.filter((s) => s.mode === 'online').every((s) => s.price_transfer === s.price * 0.9));
@@ -1210,7 +1210,7 @@ test('descuento por transferencia: precios, reserva, vuelta a Mercado Pago y pan
 
 test('descuento por transferencia con gift card: sobre lo que falta pagar, y sin duplicar el saldo si la reserva falla', async () => {
   const st = seedState(), env = makeEnv();
-  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi' });
+  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi', transferDiscount: 10 });
   const g = await call(st, env, 'POST', '/api/giftcards', { service_id: 1, buyer_name: 'Pedro Paz', buyer_email: 'pedro@ejemplo.com', accept: true });
   const code = (await call(st, env, 'POST', '/api/pay/simulate', { kind: 'gift', token: g.gift.token })).gift.code;
   st.giftcards[0].balance = 5000;
@@ -1220,6 +1220,30 @@ test('descuento por transferencia con gift card: sobre lo que falta pagar, y sin
   assert.equal(st.giftcards[0].balance, 5000);
   const r = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, gift_code: code, pay_method: 'transfer' });
   assert.equal(r.booking.transfer_discount, 5500); assert.equal(r.booking.price, 54500); assert.equal(r.booking.transfer.amount, 5000);
+});
+
+test('sin descuento por transferencia: se apaga y sale de los textos guardados; lo ya reservado no cambia', async () => {
+  const st = seedState(), env = makeEnv();
+  Object.assign(st.settings.pay, { transferEnabled: true, alias: 'casa.samadhi' });
+  const limpio = await call(st, env, 'GET', '/api/site');
+  assert.equal(limpio.booking.pay.transferDiscount, 0); assert.equal(limpio.booking.pay.transfer, true);
+  assert.ok(limpio.services.every((s) => s.price_transfer === null));
+  assert.doesNotMatch(JSON.stringify([limpio.faq, limpio.terms]), /descuento/i);
+
+  // Un estado guardado con el descuento del 10% y sus textos, y un turno reservado con él.
+  st.settings.pay.transferDiscount = 10;
+  st.meta.migrations = st.meta.migrations.filter((k) => !['descuento-transferencia-2026-12', 'sin-descuento-transferencia-2026-12'].includes(k));
+  st.meta.migrations.push('sin-descuento-transferencia-2026-12'); // todavía sin aplicar: solo se suman los textos
+  const antes = await call(st, env, 'GET', '/api/site');
+  assert.match(JSON.stringify(antes.faq), /tenés un descuento/); assert.match(antes.terms, /El descuento por transferencia/);
+  const tr = await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-05', time: '10:00', ...who, pay_method: 'transfer' });
+  assert.equal(tr.booking.price, 54000);
+
+  st.meta.migrations = st.meta.migrations.filter((k) => k !== 'sin-descuento-transferencia-2026-12');
+  const despues = await call(st, env, 'GET', '/api/site');
+  assert.deepEqual([despues.faq, despues.terms, despues.booking.pay], [limpio.faq, limpio.terms, limpio.booking.pay]);
+  assert.equal((await call(st, env, 'GET', `/api/bookings/${tr.booking.token}`)).booking.price, 54000);
+  assert.equal((await call(st, env, 'POST', '/api/bookings', { service_id: 1, date: '2026-11-07', time: '10:00', ...who, pay_method: 'transfer' })).booking.price, 60000);
 });
 
 test('términos: sin razón social ni CUIT, con el correo de la casa, también en estados guardados', async () => {

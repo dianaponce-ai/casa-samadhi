@@ -41,7 +41,7 @@ export const SERVICES = [
     ] },
 
   // works: trabajos de ejemplo (antes y después). El "antes" es el mismo para todos: SITE.worksBefore.
-  // Manicuría: carta de noviembre 2026. `price` es el precio con tarjeta; con transferencia se descuenta PAYMENTS.transferDiscount.
+  // Manicuría: carta de noviembre 2026. `price` es el precio con cualquier medio de pago, salvo que se cargue un descuento por transferencia (PAYMENTS.transferDiscount).
   { slug: 'esmaltado-semipermanente', category: 'manicuria', resource: 'manicuria', mode: 'online', name: 'Semipermanente', duration: 60, price: 20000, image: 'media/unas.webp',
     works: [{ id: 'w1', after: 'media/trabajos/semi-verde-oliva.webp' }, { id: 'w2', after: 'media/trabajos/semi-negro-glitter.webp' }] },
   { slug: 'soft-gel', category: 'manicuria', resource: 'manicuria', mode: 'online', name: 'Soft gel', duration: 90, price: 30000,
@@ -113,7 +113,7 @@ export const BOOKING = {
 export const PAYMENTS = {
   mpEnabled: true,
   transferEnabled: true,
-  transferDiscount: 10, // % de descuento sobre el precio del servicio al reservar por transferencia (0 = sin descuento)
+  transferDiscount: 0, // % de descuento sobre el precio del servicio al reservar por transferencia (0 = sin descuento)
   transferHoldHours: 12, // cuánto se guarda el turno mientras llega la transferencia
   alias: '',
   cbu: '',
@@ -129,14 +129,14 @@ export const GIFTCARDS = {
   validityDays: 180,
 };
 
-/** Se suma a la pregunta de la seña y a los términos (el porcentaje se ve en los precios: se cambia desde el panel). */
+/** Textos del descuento por transferencia, que ya no se ofrece: quedan para sacarlos de lo guardado (ver MIGRATIONS). */
 export const FAQ_TRANSFER = 'Reservando por transferencia tenés un descuento sobre el precio del servicio: lo ves en cada precio.';
 export const TERMS_TRANSFER = '- El descuento por transferencia se aplica al precio del servicio cuando reservás online y pagás la seña por transferencia. No se aplica pagando la seña con Mercado Pago.';
 
 export const FAQ = [
   { q: '¿Cómo reservo un turno?', a: 'Tocá **Reservar**, elegí el servicio, el día y el horario libre y completá tus datos. Para confirmarlo pagás una seña con Mercado Pago y te llega la confirmación por email. Si preferís, escribinos por WhatsApp y lo coordinamos.' },
   { q: '¿Qué es el head spa?', a: 'Es un ritual de cuidado del cuero cabelludo y relajación: masaje capilar cervical y craneal, lavado profundo con agua tibia y productos naturales, aromaterapia y un secado suave. Sale con la cabeza liviana y el pelo limpio.' },
-  { q: '¿Cuánto es la seña y cómo se paga?', a: 'La seña es un monto fijo que depende del servicio (lo ves al reservar) y se descuenta del total. La pagás con **Mercado Pago** o por **transferencia**: con Mercado Pago el turno se confirma al instante; con transferencia te mostramos los datos y lo confirmamos apenas la recibimos. ' + FAQ_TRANSFER + ' El resto lo pagás en la casa, el día del turno.' },
+  { q: '¿Cuánto es la seña y cómo se paga?', a: 'La seña es un monto fijo que depende del servicio (lo ves al reservar) y se descuenta del total. La pagás con **Mercado Pago** o por **transferencia**: con Mercado Pago el turno se confirma al instante; con transferencia te mostramos los datos y lo confirmamos apenas la recibimos. El resto lo pagás en la casa, el día del turno.' },
   { q: '¿Puedo reservar más de un servicio?', a: 'Sí. Después de elegir el primero tocá **Agregar otro servicio** y sumá el que quieras para el mismo día, por ejemplo un head spa y una manicuría. Pagás una sola seña por todo.' },
   { q: '¿Puedo cambiar o cancelar mi turno?', a: 'Sí. Hasta 24 horas antes podés cancelarlo desde el link del email de confirmación o escribirnos para pasarlo a otro día; la seña queda a cuenta del nuevo turno o te la devolvemos. Con menos de 24 horas de aviso la seña no se devuelve.' },
   { q: '¿Cómo funcionan las gift cards?', a: 'Elegís un monto o un ritual, la pagás online y te llega una tarjeta con un código. Quien la recibe lo escribe al reservar y se descuenta del total. Vale por 6 meses.' },
@@ -156,7 +156,6 @@ ${TERMS_WHO}
 
 ### Turnos y seña
 - Los turnos se confirman con el pago de la seña que se indica al reservar. El resto se abona en la casa el día del turno.
-${TERMS_TRANSFER}
 - Mientras pagás, el horario queda reservado durante 30 minutos. Si el pago no se acredita en ese tiempo, el turno se libera.
 - Te pedimos llegar 10 minutos antes. Si llegás tarde, puede que el servicio sea más corto para no demorar el turno siguiente.
 
